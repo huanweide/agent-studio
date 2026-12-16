@@ -1,7 +1,7 @@
 {
   "name": "agent-studio",
-  "version": "1.0.0",
-  "description": "agent工作室 — 人和 LLM 共用的项目工作空间：侧边栏导航 + 画布/文档台/流程台 + 统一动作总线 + CLI/MCP",
+  "version": "1.1.0",
+  "description": "agent-studio (agent工作室) — Infinite canvas, live sandboxes, checklist flow & study zone shared by humans and AI agents via MCP",
   "private": false,
   "license": "MIT",
   "engines": { "node": ">=18" },
@@ -9,6 +9,8 @@
     "start": "node server.mjs",
     "demo": "node scripts/seed-demo.mjs",
     "cli": "node agent.mjs",
-    "mcp": "node mcp.mjs"
+    "mcp": "node mcp.mjs",
+    "verify": "node scripts/verify.mjs",
+    "pack:release": "powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1"
   }
 }

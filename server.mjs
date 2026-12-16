@@ -17,7 +17,7 @@ import { CAPABILITIES, capabilityCatalog } from './lib/capabilities.mjs';
 const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 ensureDirs();
 const studio = loadStudio();

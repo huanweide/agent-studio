@@ -121,7 +121,7 @@ async function handleLine(line) {
   if (method === 'notifications/initialized' || method === 'notifications/cancelled' || id === undefined) return; // 通知不回
   try {
     if (method === 'initialize') {
-      return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'agent-studio', version: '1.0.0' } } });
+      return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'agent-studio', version: '1.1.0' } } });
     }
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
     if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });

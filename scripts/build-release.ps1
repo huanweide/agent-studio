@@ -1,0 +1,65 @@
+# Build clean release archives for agent-studio (excludes .git, studio-data, node_modules, dist)
+$ErrorActionPreference = 'Stop'
+
+$Root = Split-Path -Parent $PSScriptRoot
+$Pkg = Get-Content (Join-Path $Root 'package.json') -Raw | ConvertFrom-Json
+$Ver = $Pkg.version
+
+$Dist = Join-Path $Root 'dist'
+$StageRoot = Join-Path $Dist 'stage'
+$StageApp = Join-Path $StageRoot 'agent-studio'
+
+if (Test-Path $Dist) { Remove-Item $Dist -Recurse -Force }
+New-Item -ItemType Directory -Force $StageApp | Out-Null
+
+# 1. Copy clean runtime & docs files
+$RootFiles = @('server.mjs', 'agent.mjs', 'mcp.mjs', 'package.json', 'LICENSE', 'README.md', 'README.zh-CN.md', 'SPEC.md')
+foreach ($f in $RootFiles) {
+  $src = Join-Path $Root $f
+  if (Test-Path $src) { Copy-Item $src (Join-Path $StageApp $f) -Force }
+}
+
+foreach ($d in @('lib', 'public', 'skills')) {
+  $srcDir = Join-Path $Root $d
+  if (Test-Path $srcDir) { Copy-Item $srcDir (Join-Path $StageApp $d) -Recurse -Force }
+}
+
+$ScriptsDst = Join-Path $StageApp 'scripts'
+New-Item -ItemType Directory -Force $ScriptsDst | Out-Null
+foreach ($sf in @('art.mjs', 'seed-demo.mjs', 'verify.mjs')) {
+  $src = Join-Path $Root "scripts\$sf"
+  if (Test-Path $src) { Copy-Item $src (Join-Path $ScriptsDst $sf) -Force }
+}
+
+$ShotsDst = Join-Path $StageApp 'docs\screenshots'
+New-Item -ItemType Directory -Force $ShotsDst | Out-Null
+Copy-Item (Join-Path $Root 'docs\screenshots\*') $ShotsDst -Recurse -Force
+
+# 2. Pack full runnable release archive
+$AppZip = Join-Path $Dist "agent-studio-v$Ver.zip"
+Compress-Archive -Path $StageApp -DestinationPath $AppZip -CompressionLevel Optimal
+
+# 3. Pack standalone Skill archive
+$SkillStage = Join-Path $StageRoot 'skill-pack\agent-studio'
+New-Item -ItemType Directory -Force $SkillStage | Out-Null
+Copy-Item (Join-Path $Root 'skills\agent-studio\*') $SkillStage -Recurse -Force
+$SkillZip = Join-Path $Dist "agent-studio-skill-v$Ver.zip"
+Compress-Archive -Path $SkillStage -DestinationPath $SkillZip -CompressionLevel Optimal
+
+# 4. Generate SHA256SUMS.txt
+$SumsFile = Join-Path $Dist 'SHA256SUMS.txt'
+$Lines = @()
+foreach ($z in @($AppZip, $SkillZip)) {
+  $h = (Get-FileHash -Path $z -Algorithm SHA256).Hash.ToLowerInvariant()
+  $name = Split-Path -Leaf $z
+  $Lines += "$h  $name"
+}
+[System.IO.File]::WriteAllLines($SumsFile, $Lines, [System.Text.UTF8Encoding]::new($false))
+
+# 5. Clean staging directory
+Remove-Item $StageRoot -Recurse -Force
+
+Get-ChildItem $Dist | ForEach-Object {
+  Write-Output ("{0}  {1:N1} KB" -f $_.Name, ($_.Length / 1KB))
+}
+Get-Content $SumsFile
