@@ -403,3 +403,11 @@ node agent.mjs export <项目>                   打印 SPEC-OUT
 ## 13. 变更记录
 
 - **v1.0（2026-12-16）**：首个正式版本。侧边栏导航（项目 → 工作区）、项目目录化存储、5 个项目模板 + 3 种工作区、41 个通用动作、机器可读 UI 清单、CLI / MCP、SPEC-OUT 导出。由此前 `workbench-v2` 的共享画布 v3.1 演进而来：去掉写死的视频/小说任务，改为 canvas / desk / flow 三种通用工作区。
+
+## 14. 交付记录（2026-12-16）
+
+- GitHub：<https://github.com/huanweide/agent-studio>（仓库名用 `agent-studio`，中文名「agent工作室」保留在 README / 页面 / 服务里；GitHub 仓库名不接受完整中文）。
+- 远端：只走 `ghssh`，URL `git@github.com-huanweide:huanweide/agent-studio.git`，`main` 分支。
+- 交付文件：服务端 `server.mjs`、数据层 `lib/`、前端 `public/`、CLI `agent.mjs`、MCP `mcp.mjs`、种子 `scripts/`、规格 `SPEC.md`、说明 `README.md`、截图 `docs/screenshots/`、MIT `LICENSE`。
+- 运行时数据 `studio-data/` 已加入 `.gitignore`；演示数据由 `node scripts/seed-demo.mjs` 生成。
+- 最终实测：语法检查全绿；服务健康 3 项目；CLI 12 命令与 MCP 8 工具通过；权限 403/423 通过；网页五类截图已归档。
