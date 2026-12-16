@@ -3,6 +3,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import {
   ROOT, DATA_DIR, PROJECTS_DIR, TRASH_DIR, ensureDirs, nowIso, readJson, writeJson,
   shortId, slugId, PROJECT_ID_RE, projectDir, loadStudio, saveStudio,
@@ -21,6 +22,20 @@ const VERSION = '1.0.0';
 ensureDirs();
 const studio = loadStudio();
 const cache = new Map(); // pid -> { id, dir, project, state, events, evSeq }
+const liveNav = { seq: 0, projectId: null, roomId: null, itemId: null, docId: null, openViewUrl: null, message: '', at: null };
+const baseUrl = () => `http://${HOST}:${PORT}`;
+function makeLocation(pid, roomId, itemId, it) {
+  const loc = {
+    projectUrl: `${baseUrl()}/#p=${pid}`,
+    roomUrl: roomId ? `${baseUrl()}/#p=${pid}&r=${roomId}` : `${baseUrl()}/#p=${pid}`,
+  };
+  if (itemId && roomId) loc.itemUrl = `${baseUrl()}/#p=${pid}&r=${roomId}&i=${itemId}`;
+  if (it && (it.kind === 'preview' || it.kind === 'svg' || it.kind === 'image')) {
+    loc.viewUrl = `${baseUrl()}/view/${pid}/${it.id}`;
+  }
+  if (it && it.assetFile) loc.filePath = path.join(pFiles(pid).assetsDir, it.assetFile);
+  return loc;
+}
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -52,6 +67,11 @@ function ensureState(st) {
   if (u.cam === undefined) u.cam = null;
   if (!Array.isArray(st.roster)) st.roster = [];
   if (!st.meta) st.meta = { rev: 1, template: st.rooms?.[0]?.kind || 'canvas', createdAt: nowIso(), updatedAt: nowIso() };
+  if (Array.isArray(st.rooms)) {
+    for (const r of st.rooms) {
+      if (r.section !== 'work' && r.section !== 'learn') r.section = 'work';
+    }
+  }
   if (!st.ui.activeRoom || !st.rooms.some((r) => r.id === st.ui.activeRoom)) st.ui.activeRoom = st.rooms[0]?.id;
   return st;
 }
@@ -97,6 +117,10 @@ function pushEvent(ctx, actor, action, text, ref, room) {
 // ---------------------------------------------------------------- 小工具
 const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const normText = (s) => {
+  const str = String(s ?? '');
+  return (!str.includes('\n') && str.includes('\\n')) ? str.replace(/\\n/g, '\n') : str;
+};
 const itemHeight = (it) => (Number.isFinite(it.h) ? it.h : it.kind === 'note' ? estimateNoteH(it) : 280);
 const estimateMarkH = (t) => 46 + Math.ceil(String(t || '').length / 11) * 23;
 const itemName = (it) => String(it.title || it.caption || (it.text || '').slice(0, 24) || it.id);
@@ -228,20 +252,25 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'room.create': {
       const kind = String(args.kind || 'canvas');
       if (!ROOM_KINDS.some((k) => k.id === kind)) fail(400, 'kind 只能是 canvas / desk / flow');
+      const section = args.section === 'learn' ? 'learn' : 'work';
       const name = String(args.name || '').trim() || `新${KIND_LABEL[kind]}`;
-      const r = newRoom(kind, name.slice(0, 40));
+      const r = newRoom(kind, name.slice(0, 40), section);
       st.rooms.push(r);
       st.ui.activeRoom = r.id; st.ui.selection = []; st.ui.openMarkId = null; st.ui.cam = null; st.ui.seq += 1;
-      say(`新建${KIND_LABEL[kind]}工作区「${r.name}」`, r.id, r);
-      result = { room: r };
+      say(`新建${section === 'learn' ? '学习' : '工作'}区${KIND_LABEL[kind]}「${r.name}」`, r.id, r);
+      result = { room: r, location: makeLocation(ctx.id, r.id) };
       break;
     }
     case 'room.rename': {
       const r = roomById(st, args.roomId || st.ui.activeRoom);
       if (!r) fail(404, '找不到工作区');
-      const n = String(args.name || '').trim(); if (!n) fail(400, '工作区名不能为空');
-      const old = r.name; r.name = n.slice(0, 40);
-      say(`工作区改名：「${old}」→「${r.name}」`, r.id, r);
+      const old = r.name;
+      if (args.name !== undefined) {
+        const n = String(args.name || '').trim(); if (!n) fail(400, '工作区名不能为空');
+        r.name = n.slice(0, 40);
+      }
+      if (args.section === 'work' || args.section === 'learn') r.section = args.section;
+      say(`工作区更新：「${old}」→「${r.name}」`, r.id, r);
       result = { room: r };
       break;
     }
@@ -314,10 +343,13 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     // ---------------- 画布 ----------------
     case 'item.add': {
       const r = pickRoom(ctx, args, 'canvas');
-      const kind = args.kind === 'image' ? 'image' : 'note';
-      const w = clamp(num(args.w, kind === 'image' ? 240 : 280), 120, 900);
+      const kind = ['image', 'preview', 'svg'].includes(args.kind) ? args.kind : 'note';
+      const defW = kind === 'preview' ? 420 : kind === 'svg' ? 520 : kind === 'image' ? 240 : 280;
+      const w = clamp(num(args.w, defW), 120, 1600);
       let h;
       if (kind === 'image') h = clamp(num(args.h, 300), 100, 1600);
+      else if (kind === 'preview') h = clamp(num(args.h, 320), 140, 1200);
+      else if (kind === 'svg') h = clamp(num(args.h, 360), 120, 1200);
       else if (Number.isFinite(Number(args.h))) h = clamp(Number(args.h), 80, 1200);
       const anchor = args.anchorId ? r.items.find((i) => i.id === args.anchorId && !i.deleted) : null;
       const hasPos = Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y)) && args.x !== undefined && args.y !== undefined && args.x !== null && args.y !== null;
@@ -328,18 +360,70 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         const slot = findSlot(r, w, estH, anchor);
         x = slot.x; y = slot.y;
       }
+      const id = shortId('it');
       const it = {
-        id: shortId('it'), kind, x, y, w, review: 'pending', deleted: false, createdAt: nowIso(),
+        id, kind, x, y, w, review: 'pending', deleted: false, createdAt: nowIso(),
         ai: !!args.ai, by: who, author: args.author || (who === 'agent' ? actor.name : studio.owner),
       };
       if (h) it.h = h;
-      if (kind === 'image') { it.asset = args.asset ? String(args.asset) : ''; it.caption = String(args.caption || ''); }
-      else { it.title = String(args.title || '便签').slice(0, 80); it.text = String(args.text || ''); it.role = String(args.role || (args.ai ? '说明' : '便签')); }
+      if (args.summary !== undefined) it.summary = String(args.summary).slice(0, 600);
+      if (Array.isArray(args.tags)) it.tags = args.tags.map((t) => String(t).slice(0, 30)).slice(0, 12);
+      if (kind === 'image') {
+        it.asset = args.asset ? String(args.asset) : '';
+        it.caption = String(args.caption || '');
+      } else if (kind === 'preview') {
+        it.title = String(args.title || args.caption || '交互预览').slice(0, 80);
+        it.caption = String(args.caption || it.title).slice(0, 200);
+        if (args.html !== undefined && String(args.html).trim()) {
+          const htmlStr = String(args.html);
+          if (Buffer.byteLength(htmlStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
+          const fn = `pv_${id}.html`;
+          fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
+          fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), htmlStr, 'utf8');
+          it.previewMode = 'html';
+          it.assetFile = fn;
+          it.asset = `/p/${ctx.id}/raw/${fn}`;
+          it.assetRev = 1;
+        } else if (args.url) {
+          const uStr = String(args.url).trim();
+          if (!/^(https?:\/\/|\/)/i.test(uStr)) fail(400, 'url 必须以 http://、https:// 或 / 开头');
+          it.previewMode = 'url';
+          it.url = uStr;
+        } else if (args.asset) {
+          it.previewMode = 'html';
+          it.asset = String(args.asset);
+        } else {
+          fail(400, 'preview 卡需要传 html 或 url');
+        }
+      } else if (kind === 'svg') {
+        it.title = String(args.title || args.caption || '思维导图').slice(0, 80);
+        it.caption = String(args.caption || it.title).slice(0, 200);
+        if (args.svg !== undefined && String(args.svg).trim()) {
+          const svgStr = String(args.svg);
+          if (Buffer.byteLength(svgStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'SVG 源码超过 2MB 上限');
+          if (!/<svg[\s>]/i.test(svgStr)) fail(400, 'svg 字段必须包含合法 <svg> 标签');
+          const fn = `svg_${id}.svg`;
+          fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
+          fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), svgStr, 'utf8');
+          it.assetFile = fn;
+          it.asset = `/p/${ctx.id}/assets/${fn}`;
+          it.assetRev = 1;
+        } else if (args.asset) {
+          it.asset = String(args.asset);
+        } else {
+          fail(400, 'svg 卡需要传 svg 源码或 asset 路径');
+        }
+      } else {
+        it.title = String(args.title || '便签').slice(0, 80);
+        it.text = normText(args.text || '');
+        it.role = String(args.role || (args.ai ? '说明' : '便签'));
+      }
       if (args.color) it.color = String(args.color).slice(0, 20);
       r.items.push(it);
-      if (anchor) r.edges.push({ id: shortId('e'), from: anchor.id, to: it.id, kind: kind === 'image' || args.ai ? 'derived' : 'arrow', by: who });
-      say(`添加${kind === 'image' ? '图卡' : '便签'}「${itemName(it).slice(0, 30)}」`, it.id, r);
-      result = { item: it };
+      if (anchor) r.edges.push({ id: shortId('e'), from: anchor.id, to: it.id, kind: kind === 'image' || kind === 'preview' || kind === 'svg' || args.ai ? 'derived' : 'arrow', by: who });
+      const kLabel = { image: '图卡', preview: '预览卡', svg: '导图卡', note: '便签' }[kind];
+      say(`添加${kLabel}「${itemName(it).slice(0, 30)}」`, it.id, r);
+      result = { item: it, location: makeLocation(ctx.id, r.id, it.id, it) };
       break;
     }
     case 'item.update': {
@@ -347,12 +431,39 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (!hit) fail(404, '找不到卡片：' + args.id);
       const { room: r, item: it } = hit;
       if (it.deleted) fail(400, '卡片已删除，先 item.restore');
-      for (const k of ['title', 'text', 'caption', 'color', 'role']) if (args[k] !== undefined) it[k] = String(args[k]);
+      for (const k of ['title', 'caption', 'color', 'role']) if (args[k] !== undefined) it[k] = String(args[k]);
+      if (args.text !== undefined) it.text = normText(args.text);
+      if (args.summary !== undefined) it.summary = String(args.summary).slice(0, 600);
+      if (Array.isArray(args.tags)) it.tags = args.tags.map((t) => String(t).slice(0, 30)).slice(0, 12);
+      if (args.url !== undefined && it.kind === 'preview') {
+        const uStr = String(args.url).trim();
+        if (!/^(https?:\/\/|\/)/i.test(uStr)) fail(400, 'url 必须以 http://、https:// 或 / 开头');
+        it.previewMode = 'url'; it.url = uStr; it.assetRev = (it.assetRev || 0) + 1;
+      }
+      if (args.html !== undefined && it.kind === 'preview') {
+        const htmlStr = String(args.html);
+        if (Buffer.byteLength(htmlStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
+        const fn = it.assetFile || `pv_${it.id}.html`;
+        fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
+        fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), htmlStr, 'utf8');
+        it.previewMode = 'html'; it.assetFile = fn; it.asset = `/p/${ctx.id}/raw/${fn}`;
+        it.assetRev = (it.assetRev || 0) + 1;
+      }
+      if (args.svg !== undefined && it.kind === 'svg') {
+        const svgStr = String(args.svg);
+        if (Buffer.byteLength(svgStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'SVG 源码超过 2MB 上限');
+        if (!/<svg[\s>]/i.test(svgStr)) fail(400, 'svg 字段必须包含合法 <svg> 标签');
+        const fn = it.assetFile || `svg_${it.id}.svg`;
+        fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
+        fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), svgStr, 'utf8');
+        it.assetFile = fn; it.asset = `/p/${ctx.id}/assets/${fn}`;
+        it.assetRev = (it.assetRev || 0) + 1;
+      }
       for (const k of ['x', 'y']) if (Number.isFinite(Number(args[k]))) it[k] = Math.round(Number(args[k]));
       for (const k of ['w', 'h']) if (Number.isFinite(Number(args[k]))) it[k] = clamp(Math.round(Number(args[k])), 60, 1600);
       it.updatedAt = nowIso();
       say(`改卡片「${itemName(it).slice(0, 30)}」`, it.id, r);
-      result = { item: it };
+      result = { item: it, location: makeLocation(ctx.id, r.id, it.id, it) };
       break;
     }
     case 'item.delete': {
@@ -388,9 +499,11 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (a.id === b.id) fail(400, '不能连自己');
       const kind = ['derived', 'about', 'arrow'].includes(args.kind) ? args.kind : 'arrow';
       if (r.edges.some((e) => e.from === a.id && e.to === b.id)) fail(409, '这两张卡已经连过线了');
+      const label = args.label !== undefined ? String(args.label).trim().slice(0, 30) : '';
       const e = { id: shortId('e'), from: a.id, to: b.id, kind, by: who };
+      if (label) e.label = label;
       r.edges.push(e);
-      say(`连线：「${itemName(a).slice(0, 16)}」→「${itemName(b).slice(0, 16)}」`, e.id, r);
+      say(`连线：「${itemName(a).slice(0, 16)}」→「${itemName(b).slice(0, 16)}」${label ? '（' + label + '）' : ''}`, e.id, r);
       result = { edge: e };
       break;
     }
@@ -400,6 +513,51 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (!found) fail(404, '找不到连线：' + args.id);
       say('删除一条连线', args.id, found.r);
       result = { removed: args.id };
+      break;
+    }
+    case 'zone.add': {
+      const r = pickRoom(ctx, args, 'canvas');
+      const name = String(args.name || '').trim();
+      if (!name) fail(400, '分区名称不能为空');
+      if (!Array.isArray(r.zones)) r.zones = [];
+      const pad = clamp(num(args.padding, 34), 12, 120);
+      let x, y, w, h;
+      if (Array.isArray(args.itemIds) && args.itemIds.length) {
+        const picked = args.itemIds.map((id) => r.items.find((i) => i.id === id && !i.deleted)).filter(Boolean);
+        if (!picked.length) fail(404, 'itemIds 未匹配到有效卡片');
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const it of picked) {
+          const marksH = r.marks.filter((m) => m.anchor && m.anchor.itemId === it.id).reduce((s, m) => s + estimateMarkH(m.text) + 8, 0);
+          minX = Math.min(minX, it.x);
+          minY = Math.min(minY, it.y);
+          maxX = Math.max(maxX, it.x + (it.w || 240));
+          maxY = Math.max(maxY, it.y + itemHeight(it) + marksH);
+        }
+        x = Math.round(minX - pad);
+        y = Math.round(minY - pad - 14);
+        w = Math.round((maxX - minX) + pad * 2);
+        h = Math.round((maxY - minY) + pad * 2 + 14);
+      } else {
+        x = Math.round(num(args.x, 40));
+        y = Math.round(num(args.y, 40));
+        w = clamp(Math.round(num(args.w, 640)), 160, 4000);
+        h = clamp(Math.round(num(args.h, 400)), 120, 4000);
+      }
+      let z = r.zones.find((zx) => zx.name === name);
+      if (z) { z.x = x; z.y = y; z.w = w; z.h = h; }
+      else { z = { id: shortId('z'), name: name.slice(0, 40), x, y, w, h }; r.zones.push(z); }
+      say(`设置分区「${z.name}」`, z.id, r);
+      result = { zone: z };
+      break;
+    }
+    case 'zone.delete': {
+      const r = pickRoom(ctx, args, 'canvas');
+      if (!Array.isArray(r.zones)) r.zones = [];
+      const idx = r.zones.findIndex((z) => z.id === args.zoneId);
+      if (idx < 0) fail(404, '找不到分区：' + args.zoneId);
+      const removed = r.zones.splice(idx, 1)[0];
+      say(`删除分区「${removed.name}」`, removed.id, r);
+      result = { removed: removed.id };
       break;
     }
     case 'mark.create': {
@@ -455,19 +613,158 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const r = pickRoom(ctx, args, 'canvas');
       const live = r.items.filter((i) => !i.deleted);
       if (!live.length) fail(400, '画布上没有卡片可排');
-      const rows = live.map((it) => {
-        const marksH = r.marks.filter((m) => m.anchor && m.anchor.itemId === it.id).reduce((s, m) => s + estimateMarkH(m.text) + 8, 10);
-        return { it, w: it.w || 240, h: itemHeight(it) + marksH + 14 };
-      }).sort((a, b) => (a.it.y - b.it.y) || (a.it.x - b.it.x));
-      const startX = 40, startY = 50, maxW = 1500;
-      let x = startX, y = startY, rowH = 0;
-      for (const m of rows) {
-        if (x > startX && x + m.w > startX + maxW) { x = startX; y += rowH + 28; rowH = 0; }
-        m.it.x = Math.round(x); m.it.y = Math.round(y);
-        x += m.w + 34; rowH = Math.max(rowH, m.h);
+      const liveMap = new Map(live.map((it) => [it.id, it]));
+      const totalHOf = (it) => {
+        const marksH = r.marks.filter((m) => m.anchor && m.anchor.itemId === it.id).reduce((s, m) => s + estimateMarkH(m.text) + 8, 0);
+        return itemHeight(it) + marksH;
+      };
+      const wOf = (it) => it.w || 240;
+      const validEdges = (r.edges || []).filter((e) => liveMap.has(e.from) && liveMap.has(e.to) && e.from !== e.to);
+      let mode = ['auto', 'flow', 'sections', 'grid'].includes(args.mode) ? args.mode : 'auto';
+      if (mode === 'auto') mode = validEdges.length ? 'flow' : 'sections';
+      const gapX = clamp(num(args.gapX, 110), 40, 400);
+      const gapY = clamp(num(args.gapY, 40), 20, 300);
+      const dir = args.direction === 'TB' ? 'TB' : 'LR';
+
+      if (mode === 'flow' && validEdges.length) {
+        const connectedIds = new Set();
+        const outMap = new Map(), inDeg = new Map();
+        for (const e of validEdges) {
+          connectedIds.add(e.from); connectedIds.add(e.to);
+          if (!outMap.has(e.from)) outMap.set(e.from, []);
+          outMap.get(e.from).push(e.to);
+          inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+          if (!inDeg.has(e.from)) inDeg.set(e.from, 0);
+        }
+        const layerOf = new Map();
+        const queue = [];
+        for (const id of connectedIds) {
+          if ((inDeg.get(id) || 0) === 0) { layerOf.set(id, 0); queue.push(id); }
+        }
+        if (!queue.length) {
+          const first = [...connectedIds][0];
+          layerOf.set(first, 0); queue.push(first);
+        }
+        let guard = 0;
+        while (queue.length && guard++ < connectedIds.size * 6) {
+          const u = queue.shift();
+          const lu = layerOf.get(u) || 0;
+          for (const v of (outMap.get(u) || [])) {
+            const nextL = Math.min(connectedIds.size, lu + 1);
+            if (!layerOf.has(v) || layerOf.get(v) < nextL) {
+              layerOf.set(v, nextL);
+              queue.push(v);
+            }
+          }
+        }
+        for (const id of connectedIds) if (!layerOf.has(id)) layerOf.set(id, 0);
+
+        const layers = new Map();
+        for (const it of live) {
+          if (!connectedIds.has(it.id)) continue;
+          const l = layerOf.get(it.id) || 0;
+          if (!layers.has(l)) layers.set(l, []);
+          layers.get(l).push(it);
+        }
+        const sortedLayers = [...layers.keys()].sort((a, b) => a - b);
+        let flowMaxY = 60;
+        if (dir === 'LR') {
+          const colMetrics = sortedLayers.map((l) => {
+            const items = layers.get(l);
+            const colW = items.reduce((m, it) => Math.max(m, wOf(it)), 0);
+            const colH = items.reduce((s, it) => s + totalHOf(it), 0) + gapY * Math.max(0, items.length - 1);
+            return { items, colW, colH };
+          });
+          const maxColH = colMetrics.reduce((m, c) => Math.max(m, c.colH), 0);
+          let cx = 60;
+          for (const col of colMetrics) {
+            let cy = 60 + Math.round((maxColH - col.colH) / 2);
+            for (const it of col.items) {
+              it.x = Math.round(cx); it.y = Math.round(cy);
+              cy += totalHOf(it) + gapY;
+              flowMaxY = Math.max(flowMaxY, it.y + totalHOf(it));
+            }
+            cx += col.colW + gapX;
+          }
+        } else {
+          const rowMetrics = sortedLayers.map((l) => {
+            const items = layers.get(l);
+            const rowW = items.reduce((s, it) => s + wOf(it), 0) + gapX * Math.max(0, items.length - 1);
+            const rowH = items.reduce((m, it) => Math.max(m, totalHOf(it)), 0);
+            return { items, rowW, rowH };
+          });
+          const maxRowW = rowMetrics.reduce((m, c) => Math.max(m, c.rowW), 0);
+          let cy = 60;
+          for (const row of rowMetrics) {
+            let cx = 60 + Math.round((maxRowW - row.rowW) / 2);
+            for (const it of row.items) {
+              it.x = Math.round(cx); it.y = Math.round(cy);
+              cx += wOf(it) + gapX;
+              flowMaxY = Math.max(flowMaxY, it.y + totalHOf(it));
+            }
+            cy += row.rowH + gapY;
+          }
+        }
+        const isolated = live.filter((it) => !connectedIds.has(it.id));
+        if (isolated.length) {
+          let ix = 60, iy = Math.round(flowMaxY + 90), rowH = 0;
+          for (const it of isolated) {
+            if (ix > 60 && ix + wOf(it) > 1640) { ix = 60; iy += rowH + gapY; rowH = 0; }
+            it.x = Math.round(ix); it.y = Math.round(iy);
+            ix += wOf(it) + 36; rowH = Math.max(rowH, totalHOf(it));
+          }
+        }
+        if (args.autoZones === true) {
+          r.zones = [];
+          const wrapGroup = (name, grp) => {
+            if (!grp.length) return;
+            const pad = 34;
+            const minX = Math.min(...grp.map((i) => i.x)), minY = Math.min(...grp.map((i) => i.y));
+            const maxX = Math.max(...grp.map((i) => i.x + wOf(i))), maxY = Math.max(...grp.map((i) => i.y + totalHOf(i)));
+            r.zones.push({ id: shortId('z'), name, x: minX - pad, y: minY - pad - 14, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 + 14 });
+          };
+          wrapGroup('主链路拓扑', live.filter((i) => connectedIds.has(i.id)));
+          wrapGroup('补充卡片', isolated);
+        }
+      } else if (mode === 'sections') {
+        const groups = [
+          { name: '交互原型与视觉', items: live.filter((i) => i.kind === 'preview' || i.kind === 'image') },
+          { name: '架构与思维导图', items: live.filter((i) => i.kind === 'svg') },
+          { name: '说明与便签', items: live.filter((i) => i.kind === 'note') },
+        ].filter((g) => g.items.length);
+        let sy = 60;
+        const builtZones = [];
+        for (const g of groups) {
+          let sx = 60, rowH = 0;
+          const startY = sy;
+          for (const it of g.items) {
+            if (sx > 60 && sx + wOf(it) > 1640) { sx = 60; sy += rowH + gapY; rowH = 0; }
+            it.x = Math.round(sx); it.y = Math.round(sy);
+            sx += wOf(it) + 38; rowH = Math.max(rowH, totalHOf(it));
+          }
+          const endY = sy + rowH;
+          const pad = 32;
+          const minX = Math.min(...g.items.map((i) => i.x));
+          const maxX = Math.max(...g.items.map((i) => i.x + wOf(i)));
+          builtZones.push({ id: shortId('z'), name: g.name, x: minX - pad, y: startY - pad - 12, w: maxX - minX + pad * 2, h: endY - startY + pad * 2 + 12 });
+          sy = endY + 96;
+        }
+        if (args.autoZones !== false) r.zones = builtZones;
+      } else {
+        const rows = live.map((it) => ({ it, w: wOf(it), h: totalHOf(it) + 14 }))
+          .sort((a, b) => (a.it.y - b.it.y) || (a.it.x - b.it.x));
+        const startX = 50, startY = 60, maxW = 1560;
+        let x = startX, y = startY, rowH = 0;
+        for (const m of rows) {
+          if (x > startX && x + m.w > startX + maxW) { x = startX; y += rowH + gapY; rowH = 0; }
+          m.it.x = Math.round(x); m.it.y = Math.round(y);
+          x += m.w + 36; rowH = Math.max(rowH, m.h);
+        }
       }
-      say(`自动整理布局（${live.length} 张卡）`, null, r);
-      result = { count: live.length };
+      st.ui.cam = fitCamTo(st, contentBox(r), 1.0);
+      st.ui.seq += 1;
+      say(`智能整体排版（${mode}${mode === 'flow' ? ' · ' + dir : ''}，${live.length} 张卡）`, null, r);
+      result = { mode, count: live.length, cam: st.ui.cam, zones: r.zones || [] };
       break;
     }
     // ---------------- 文档台 ----------------
@@ -475,11 +772,11 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const r = pickRoom(ctx, args, 'desk');
       const title = String(args.title || '').trim(); if (!title) fail(400, '文档标题不能为空');
       const t = nowIso();
-      const blocks = String(args.text || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean).map((text) => ({ id: shortId('bk'), text }));
+      const blocks = normText(args.text || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean).map((text) => ({ id: shortId('bk'), text }));
       const doc = { id: shortId('dc'), title: title.slice(0, 80), status: 'draft', createdAt: t, updatedAt: t, blocks };
       r.docs.push(doc); r.activeDocId = doc.id;
       say(`新建文档《${doc.title}》`, doc.id, r);
-      result = { doc };
+      result = { doc, location: makeLocation(ctx.id, r.id) };
       break;
     }
     case 'doc.rename': {
@@ -515,7 +812,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
       if (!doc) fail(404, '找不到文档');
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能追加；先让人解锁（doc.setStatus=draft）`);
-      const parts = String(args.text || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+      const parts = normText(args.text || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
       if (!parts.length) fail(400, '要追加的内容不能为空');
       for (const text of parts) doc.blocks.push({ id: shortId('bk'), text });
       doc.updatedAt = nowIso();
@@ -531,7 +828,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能改写`);
       const bk = doc.blocks.find((b) => b.id === args.blockId); if (!bk) fail(404, '找不到段落：' + args.blockId);
       if (args.text === undefined) fail(400, '需要 text');
-      bk.text = String(args.text); doc.updatedAt = nowIso();
+      bk.text = normText(args.text); doc.updatedAt = nowIso();
       say(`改写《${doc.title}》第 ${doc.blocks.indexOf(bk) + 1} 段`, doc.id, r);
       result = { doc, block: bk };
       break;
@@ -615,6 +912,32 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       fl.status = 'idle';
       say('重置流程（全部阶段回到待开始）', null, r);
       result = { flow: fl };
+      break;
+    }
+    case 'flow.check': {
+      const r = pickRoom(ctx, args, 'flow');
+      const fl = r.flow;
+      const stg = args.stageId
+        ? fl.stages.find((s) => s.id === args.stageId)
+        : (fl.stages.find((s) => s.status === 'running') || fl.stages.find((s) => s.status === 'pending') || fl.stages[0]);
+      if (!stg) fail(404, '找不到阶段，先 flow.add');
+      let targetStatus = args.status;
+      if (!['pending', 'running', 'done'].includes(targetStatus)) {
+        targetStatus = args.done === false ? 'pending' : 'done';
+      }
+      stg.status = targetStatus;
+      stg.progress = targetStatus === 'done' ? 100 : 0;
+      if (args.note !== undefined) stg.note = String(args.note).slice(0, 300);
+      if (targetStatus === 'done') {
+        const idx = fl.stages.indexOf(stg);
+        const next = fl.stages.slice(idx + 1).find((s) => s.status === 'pending');
+        if (next && !fl.stages.some((s) => s.status === 'running')) next.status = 'running';
+      }
+      if (fl.stages.length && fl.stages.every((s) => s.status === 'done')) fl.status = 'done';
+      else if (fl.stages.some((s) => s.status === 'running')) fl.status = 'running';
+      else fl.status = 'idle';
+      say(`${targetStatus === 'done' ? '✓ 完成' : targetStatus === 'running' ? '● 进行中' : '○ 待办'}：${stg.name}`, stg.id, r);
+      result = { flow: fl, stage: stg };
       break;
     }
     case 'flow.setProgress': {
@@ -721,7 +1044,7 @@ function createProject({ name, template, description } = {}, actor = { kind: 'hu
   const iso = nowIso();
   const project = {
     id: pid, name: nm.slice(0, 60), template: tpl.id, description: String(description || '').trim().slice(0, 400),
-    color: tpl.color, createdAt: iso, updatedAt: iso, demo: true,
+    color: tpl.color, createdAt: iso, updatedAt: iso, demo: false,
   };
   const f = pFiles(pid);
   writeJson(f.projectFile, project);
@@ -785,8 +1108,9 @@ function buildControls(st, room) {
     else if (fl.status === 'paused') { c.push({ action: 'flow.resume', args: {}, label: '继续', where: 'sidebar' }); c.push({ action: 'flow.advance', args: {}, label: '下一阶段', where: 'sidebar' }); }
     else if (fl.status === 'done') c.push({ action: 'flow.reset', args: {}, label: '重置', where: 'sidebar' });
     else { c.push({ action: 'flow.start', args: {}, label: '开始', where: 'sidebar' }); c.push({ action: 'flow.reset', args: {}, label: '重置', where: 'sidebar' }); }
-    c.push({ action: 'flow.setProgress', args: { percent: 0 }, label: '上报进行中阶段进度（0–100）', where: 'agent' });
-    for (const s of fl.stages) if (s.status === 'running' || s.status === 'paused') c.push({ action: 'flow.setProgress', args: { stageId: s.id, percent: s.progress }, label: `上报「${s.name}」进度`, where: 'agent' });
+    for (const s of fl.stages) {
+      c.push({ action: 'flow.check', args: { stageId: s.id, done: s.status !== 'done' }, label: `${s.status === 'done' ? '取消完成' : '勾选完成'}「${s.name}」`, where: 'agent' });
+    }
   }
   return c;
 }
@@ -795,9 +1119,25 @@ function buildUi(ctx) {
   const st = ctx.state;
   const active = activeRoomOf(st);
   const rooms = st.rooms.map((r) => {
-    const base = { id: r.id, name: r.name, kind: r.kind };
+    const base = { id: r.id, name: r.name, kind: r.kind, section: r.section || 'work' };
     if (r.kind === 'canvas') {
-      return { ...base, active: r.id === active.id, zones: r.zones || [], items: r.items.filter((i) => !i.deleted).map((i) => ({ id: i.id, kind: i.kind, x: i.x, y: i.y, w: i.w, h: i.h || (i.kind === 'note' ? estimateNoteH(i) : 280), title: i.title, text: i.text, caption: i.caption, ai: !!i.ai, author: i.author, review: i.review || 'pending' })), marks: r.marks.map((m) => ({ id: m.id, text: m.text, status: m.status, author: m.authorName, anchor: m.anchor, replies: m.replies.length })), edges: r.edges.length, trash: r.items.filter((i) => i.deleted).length };
+      return {
+        ...base, active: r.id === active.id, zones: r.zones || [],
+        items: r.items.filter((i) => !i.deleted).map((i) => ({
+          id: i.id, kind: i.kind, x: i.x, y: i.y, w: i.w, h: i.h || (i.kind === 'note' ? estimateNoteH(i) : 280),
+          title: i.title, text: i.text, caption: i.caption, summary: i.summary, tags: i.tags,
+          previewMode: i.previewMode, url: i.url, asset: i.asset, assetRev: i.assetRev,
+          viewUrl: (i.kind === 'preview' || i.kind === 'svg' || i.kind === 'image') ? `${baseUrl()}/view/${ctx.id}/${i.id}` : undefined,
+          ai: !!i.ai, author: i.author, review: i.review || 'pending',
+        })),
+        marks: r.marks.map((m) => ({
+          id: m.id, text: m.text, status: m.status, author: m.authorName, anchor: m.anchor,
+          replies: m.replies.length, hasReply: m.replies.length > 0,
+          latestReply: m.replies.length ? m.replies[m.replies.length - 1].text : '',
+        })),
+        edges: (r.edges || []).map((e) => ({ id: e.id, from: e.from, to: e.to, kind: e.kind || 'arrow', label: e.label || '' })),
+        trash: r.items.filter((i) => i.deleted).length,
+      };
     }
     if (r.kind === 'desk') {
       return { ...base, active: r.id === active.id, activeDocId: r.activeDocId, docs: r.docs.map((d) => ({ id: d.id, title: d.title, status: d.status, blocks: d.blocks.length, chars: d.blocks.reduce((s, b) => s + b.text.length, 0) })) };
@@ -932,6 +1272,251 @@ function buildSpecOut(ctx) {
   return L.join('\n');
 }
 
+// ---------------------------------------------------------------- 结构化反馈包 & 多 Agent 速览 & 全屏独立视图
+function buildFeedback(ctx) {
+  const st = ctx.state, p = ctx.project;
+  const kept = [], rejected = [], openMarks = [], lineage = [];
+  const itemBrief = (r, it) => ({
+    id: it.id, kind: it.kind, title: it.title || null, caption: it.caption || null,
+    summary: it.summary || (it.text ? String(it.text).slice(0, 200) : null),
+    tags: it.tags || [],
+    roomId: r.id, roomName: r.name, section: r.section || 'work',
+    previewMode: it.previewMode || null, url: it.url || null, asset: it.asset || null,
+    viewUrl: (it.kind === 'preview' || it.kind === 'svg' || it.kind === 'image') ? `${baseUrl()}/view/${ctx.id}/${it.id}` : null,
+    filePath: it.assetFile ? path.join(pFiles(ctx.id).assetsDir, it.assetFile) : null,
+    review: it.review || 'pending',
+  });
+  for (const r of st.rooms) {
+    if (r.kind !== 'canvas') continue;
+    const live = r.items.filter((i) => !i.deleted);
+    for (const it of live) {
+      const mks = r.marks.filter((m) => m.anchor && m.anchor.itemId === it.id).map((m) => ({
+        id: m.id, status: m.status, author: m.authorName, text: m.text, replies: m.replies,
+      }));
+      if (it.review === 'kept') kept.push({ ...itemBrief(r, it), marks: mks });
+      else if (it.review === 'rejected') rejected.push({ ...itemBrief(r, it), marks: mks });
+    }
+    for (const m of r.marks.filter((x) => x.status === 'open')) {
+      const it = m.anchor && m.anchor.itemId ? live.find((i) => i.id === m.anchor.itemId) : null;
+      openMarks.push({
+        id: m.id, roomId: r.id, roomName: r.name, section: r.section || 'work',
+        text: m.text, author: m.authorName, createdAt: m.createdAt,
+        replies: m.replies,
+        anchorItem: it ? itemBrief(r, it) : null,
+        anchorPos: m.anchor && !m.anchor.itemId ? { x: m.anchor.x, y: m.anchor.y } : null,
+      });
+    }
+    for (const e of r.edges) {
+      if (e.kind === 'derived') lineage.push({ id: e.id, roomId: r.id, from: e.from, to: e.to });
+    }
+  }
+  const lines = [];
+  if (kept.length) lines.push(`已保留 ${kept.length} 项：${kept.map((x) => `「${x.title || x.caption || x.id}」${x.summary ? '(' + x.summary + ')' : ''}`).join('；')}`);
+  if (rejected.length) lines.push(`已否决 ${rejected.length} 项：${rejected.map((x) => `「${x.title || x.caption || x.id}」`).join('；')}`);
+  if (openMarks.length) {
+    lines.push(`待处理批注 ${openMarks.length} 条：`);
+    for (const m of openMarks) {
+      const target = m.anchorItem ? `钉在「${m.anchorItem.title || m.anchorItem.caption || m.anchorItem.id}」` : '画布便签';
+      lines.push(`- [${m.roomName}] ${target}：${m.text}${m.replies.length ? `（最新回复：${m.replies[m.replies.length - 1].text}）` : ''}`);
+    }
+  }
+  if (!lines.length) lines.push('目前没有保留/否决标记，也没有未处理批注。');
+  return {
+    project: { id: ctx.id, name: p.name, template: p.template, description: p.description },
+    kept, rejected, openMarks, lineage,
+    actionableSummary: lines.join('\n'),
+  };
+}
+
+function buildBrief(ctx) {
+  const st = ctx.state, p = ctx.project;
+  const fb = buildFeedback(ctx);
+  const workRooms = st.rooms.filter((r) => (r.section || 'work') === 'work');
+  const learnRooms = st.rooms.filter((r) => r.section === 'learn');
+  const L = [];
+  L.push(`# 项目速览（Agent 交接包）· ${p.name}`);
+  L.push('');
+  L.push(`- **项目 ID**：\`${ctx.id}\` · 模板：\`${p.template}\` · rev ${st.meta.rev}`);
+  if (p.description) L.push(`- **项目目标**：${p.description}`);
+  L.push(`- **直达地址**：${baseUrl()}/#p=${ctx.id}`);
+  L.push('');
+  const emitSection = (title, rooms) => {
+    L.push(`## ${title}`);
+    L.push('');
+    if (!rooms.length) { L.push('_（暂无）_', ''); return; }
+    for (const r of rooms) {
+      L.push(`### ${r.name} \`[${r.kind}]\` (${r.id})`);
+      L.push('');
+      if (r.kind === 'canvas') {
+        const live = r.items.filter((i) => !i.deleted);
+        if (!live.length) L.push('- _（空画布）_');
+        for (const it of live) {
+          const rv = it.review === 'kept' ? '[保留] ' : it.review === 'rejected' ? '[不行] ' : '';
+          const nm = itemName(it);
+          const extra = it.summary || (it.text ? String(it.text).replace(/\n+/g, ' ').slice(0, 140) : '');
+          const view = (it.kind === 'preview' || it.kind === 'svg' || it.kind === 'image') ? ` · 全屏：${baseUrl()}/view/${ctx.id}/${it.id}` : '';
+          const src = it.url ? ` · URL：${it.url}` : it.assetFile ? ` · 文件：studio-data/projects/${ctx.id}/assets/${it.assetFile}` : '';
+          L.push(`- ${rv}**${nm}** \`${it.kind}\` \`${it.id}\`${extra ? ` — ${extra}` : ''}${view}${src}`);
+        }
+        const op = r.marks.filter((m) => m.status === 'open');
+        if (op.length) {
+          L.push('- **未处理批注**：');
+          for (const m of op) L.push(`  - \`${m.id}\` ${m.authorName}：${m.text}`);
+        }
+      } else if (r.kind === 'desk') {
+        if (!r.docs.length) L.push('- _（空文档台）_');
+        for (const d of r.docs) {
+          L.push(`#### 《${d.title}》 [${d.status}] (${d.id})`);
+          for (const b of d.blocks) L.push('', b.text);
+        }
+      } else {
+        const fl = r.flow;
+        L.push(`- 状态：**${fl.status}**`);
+        for (const s of fl.stages) L.push(`  - ${s.name}：${s.status}（${s.progress}%）${s.note ? ' — ' + s.note : ''}`);
+      }
+      L.push('');
+    }
+  };
+  emitSection('工作区产出（Work）', workRooms);
+  emitSection('学习区与架构说明（Learn）', learnRooms);
+  L.push('## 人机裁决与待办（Feedback）');
+  L.push('');
+  L.push(fb.actionableSummary);
+  L.push('');
+  L.push('## 给接手 Agent 的操作指引');
+  L.push('');
+  L.push(`- 读当前屏幕清单：\`GET ${baseUrl()}/api/projects/${ctx.id}/ui\``);
+  L.push(`- 读反馈汇总：\`GET ${baseUrl()}/api/projects/${ctx.id}/feedback\``);
+  L.push(`- 执行动作：\`POST ${baseUrl()}/api/projects/${ctx.id}/agent\`（\`item.add\` 支持 \`kind:"preview"\` 传 \`html\`/\`url\`，\`kind:"svg"\` 传 \`svg\`）`);
+  L.push(`- 替用户打开并聚焦某项：\`POST ${baseUrl()}/api/open\``);
+  L.push('');
+  return L.join('\n');
+}
+
+function escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function renderViewHtml(ctx, room, it) {
+  const title = itemName(it);
+  const backHref = `/#p=${encodeURIComponent(ctx.id)}&r=${encodeURIComponent(room.id)}&i=${encodeURIComponent(it.id)}`;
+  const isPreview = it.kind === 'preview';
+  const rawSrc = isPreview ? (it.previewMode === 'url' ? it.url : it.asset) : it.asset;
+  const rev = it.review || 'pending';
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escHtml(title)} · ${escHtml(ctx.project.name)}</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:#F3F1EA;color:#1F1D17;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+  .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;background:#fff;border-bottom:1px solid #E5E0D3;flex:0 0 auto;z-index:10}
+  .bar .back{text-decoration:none;color:#1F1D17;font-size:12.5px;padding:5px 10px;border:1px solid #DCD6C6;border-radius:8px;background:#FAF8F3}
+  .bar .back:hover{border-color:#5B4BD6;color:#5B4BD6}
+  .bar .tt{font-size:13.5px;font-weight:600;margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bar .sub{font-size:12px;color:#7D7768}
+  .grp{display:flex;align-items:center;gap:5px}
+  button{font:inherit;font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid #DCD6C6;background:#fff;cursor:pointer;color:#1F1D17}
+  button:hover{border-color:#5B4BD6;color:#5B4BD6}
+  button.on{background:#1F1D17;color:#fff;border-color:#1F1D17}
+  button.keep.on{background:#15803d;border-color:#15803d;color:#fff}
+  button.rej.on{background:#b42318;border-color:#b42318;color:#fff}
+  .main{position:relative;flex:1 1 auto;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#EDEAE1}
+  iframe.pv-frame{border:0;background:#fff;width:100%;height:100%;box-shadow:0 8px 32px rgba(0,0,0,.10);transition:width .18s}
+  .viewer{position:relative;width:100%;height:100%;overflow:hidden;cursor:grab;background:#F7F6F2}
+  .viewer.drag{cursor:grabbing}
+  .stage{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
+  .stage img{display:block;background:#fff;border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.09);user-select:none;-webkit-user-drag:none}
+  .pct{font-size:12px;color:#6E6A5E;min-width:44px;text-align:center}
+  @media (max-width:600px){ .bar .sub,.vp-only{display:none} }
+</style>
+</head>
+<body>
+<div class="bar">
+  <a class="back" href="${escHtml(backHref)}">← 返回画布</a>
+  <div class="tt">${escHtml(title)} <span class="sub">· ${escHtml(ctx.project.name)} / ${escHtml(room.name)}</span></div>
+  ${isPreview ? `
+  <div class="grp vp-only">
+    <button class="vp-btn on" data-w="100%">自适应</button>
+    <button class="vp-btn" data-w="1280px">桌面 1280</button>
+    <button class="vp-btn" data-w="420px">窄栏 420</button>
+  </div>
+  ${it.previewMode === 'url' ? `<a class="back" href="${escHtml(rawSrc)}" target="_blank" rel="noopener">新标签打开 ↗</a>` : ''}
+  ` : `
+  <div class="grp">
+    <button id="z-out">−</button>
+    <span class="pct" id="z-pct">100%</span>
+    <button id="z-in">+</button>
+    <button id="z-fit">适应</button>
+    <button id="z-one">1:1</button>
+  </div>
+  `}
+  <div class="grp">
+    <button class="keep ${rev === 'kept' ? 'on' : ''}" data-rv="kept">✓ 保留</button>
+    <button class="rej ${rev === 'rejected' ? 'on' : ''}" data-rv="rejected">✕ 不行</button>
+  </div>
+</div>
+<div class="main">
+  ${isPreview
+    ? `<iframe class="pv-frame" id="pv-frame" sandbox="allow-scripts" src="${escHtml(rawSrc)}"></iframe>`
+    : `<div class="viewer" id="viewer"><div class="stage" id="stage"><img id="pic" src="${escHtml(rawSrc)}" alt="${escHtml(title)}"></div></div>`}
+</div>
+<script>
+  const pid = ${JSON.stringify(ctx.id)}, itemId = ${JSON.stringify(it.id)};
+  document.querySelectorAll('[data-rv]').forEach((b) => b.addEventListener('click', async () => {
+    const verdict = b.dataset.rv;
+    const r = await fetch('/api/projects/' + pid + '/action', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'item.review', args: { id: itemId, verdict } })
+    });
+    if (r.ok) {
+      document.querySelectorAll('[data-rv]').forEach((x) => x.classList.toggle('on', x === b));
+    }
+  }));
+  ${isPreview ? `
+  const fr = document.getElementById('pv-frame');
+  document.querySelectorAll('.vp-btn').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.vp-btn').forEach((x) => x.classList.toggle('on', x === b));
+    fr.style.width = b.dataset.w;
+  }));
+  ` : `
+  const viewer = document.getElementById('viewer'), stage = document.getElementById('stage'), pic = document.getElementById('pic'), pct = document.getElementById('z-pct');
+  let cam = { x: 24, y: 24, z: 1 }, drag = null;
+  function apply() { stage.style.transform = 'translate(' + cam.x + 'px,' + cam.y + 'px) scale(' + cam.z + ')'; pct.textContent = Math.round(cam.z * 100) + '%'; }
+  function fit() {
+    const vw = viewer.clientWidth || 800, vh = viewer.clientHeight || 600;
+    const nw = pic.naturalWidth || 800, nh = pic.naturalHeight || 600;
+    const z = Math.min(1.2, Math.max(0.1, Math.min((vw - 48) / nw, (vh - 48) / nh)));
+    cam = { z, x: (vw - nw * z) / 2, y: (vh - nh * z) / 2 }; apply();
+  }
+  function one() {
+    const vw = viewer.clientWidth || 800, vh = viewer.clientHeight || 600;
+    const nw = pic.naturalWidth || 800, nh = pic.naturalHeight || 600;
+    cam = { z: 1, x: (vw - nw) / 2, y: (vh - nh) / 2 }; apply();
+  }
+  function zoomAt(cx, cy, f) {
+    const r = viewer.getBoundingClientRect(), lx = cx - r.left, ly = cy - r.top;
+    const nz = Math.min(8, Math.max(0.08, cam.z * f)), k = nz / cam.z;
+    cam.x = lx - (lx - cam.x) * k; cam.y = ly - (ly - cam.y) * k; cam.z = nz; apply();
+  }
+  pic.addEventListener('load', fit);
+  if (pic.complete) fit();
+  viewer.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0016)); }, { passive: false });
+  viewer.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; drag = { sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y }; viewer.classList.add('drag'); });
+  window.addEventListener('pointermove', (e) => { if (!drag) return; cam.x = drag.cx + e.clientX - drag.sx; cam.y = drag.cy + e.clientY - drag.sy; apply(); });
+  window.addEventListener('pointerup', () => { drag = null; viewer.classList.remove('drag'); });
+  document.getElementById('z-in').onclick = () => { const r = viewer.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.25); };
+  document.getElementById('z-out').onclick = () => { const r = viewer.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 0.8); };
+  document.getElementById('z-fit').onclick = fit;
+  document.getElementById('z-one').onclick = one;
+  `}
+</script>
+</body>
+</html>`;
+}
+
 // ---------------------------------------------------------------- HTTP
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -973,7 +1558,7 @@ const server = http.createServer(async (req, res) => {
   try {
     // ---- 静态 ----
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) return sendFile(res, path.join(PUBLIC_DIR, 'index.html'));
-    if (req.method === 'GET' && (p === '/app.js' || p === '/styles.css')) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
+    if (req.method === 'GET' && (p === '/app.js' || p === '/styles.css' || p === '/render-md.js')) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
     if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204); return res.end(); }
     let m;
     if (req.method === 'GET' && (m = p.match(/^\/p\/([a-z0-9][a-z0-9-]*)\/assets\/([A-Za-z0-9._-]+)$/))) {
@@ -981,12 +1566,85 @@ const server = http.createServer(async (req, res) => {
       if (name.includes('..')) return sendJson(res, 400, { error: 'bad file' });
       return sendFile(res, path.join(projectDir(pid), 'assets', name));
     }
+    if (req.method === 'GET' && (m = p.match(/^\/p\/([a-z0-9][a-z0-9-]*)\/raw\/([A-Za-z0-9._-]+)$/))) {
+      const pid = m[1], name = m[2];
+      if (!PROJECT_ID_RE.test(pid) || name.includes('..')) return sendJson(res, 400, { error: 'bad file' });
+      const file = path.join(projectDir(pid), 'assets', name);
+      return fs.readFile(file, (err, buf) => {
+        if (err) return sendJson(res, 404, { error: '文件不存在' });
+        res.writeHead(200, {
+          'Content-Type': MIME[path.extname(file).toLowerCase()] || 'text/html; charset=utf-8',
+          'Content-Security-Policy': 'sandbox allow-scripts',
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-store',
+        });
+        res.end(buf);
+      });
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/view\/([a-z0-9][a-z0-9-]*)\/([A-Za-z0-9_-]+)$/))) {
+      const pid = m[1], itemId = m[2];
+      const ctx = loadProject(pid);
+      const hit = findCanvasItem(ctx.state, itemId);
+      if (!hit || hit.item.deleted) return sendJson(res, 404, { error: '找不到卡片：' + itemId });
+      return sendText(res, 200, renderViewHtml(ctx, hit.room, hit.item), 'text/html; charset=utf-8');
+    }
     // ---- API ----
     if (p === '/api/health' && req.method === 'GET') {
       return sendJson(res, 200, { ok: true, name: studio.name, version: VERSION, port: PORT, projects: studio.projects.length, dataDir: DATA_DIR });
     }
     if (p === '/api/studio' && req.method === 'GET') {
-      return sendJson(res, 200, { studio: { name: studio.name, owner: studio.owner, version: VERSION }, projects: listProjects() });
+      return sendJson(res, 200, { studio: { name: studio.name, owner: studio.owner, version: VERSION }, projects: listProjects(), liveNav });
+    }
+    if (p === '/api/live' && req.method === 'GET') {
+      return sendJson(res, 200, { liveNav });
+    }
+    if (p === '/api/open' && req.method === 'POST') {
+      const b = await readBody(req);
+      let pid = b.projectId || b.project;
+      if (pid && !PROJECT_ID_RE.test(String(pid))) {
+        const found = listProjects().find((x) => !x.error && (x.id === pid || (x.name || '').includes(pid)));
+        if (found) pid = found.id;
+      }
+      const ctx = loadProject(pid);
+      const st = ctx.state;
+      let targetRoomId = b.roomId || st.ui.activeRoom;
+      if (b.roomId) {
+        const r = roomById(st, b.roomId);
+        if (!r) fail(404, '找不到工作区：' + b.roomId);
+        invoke(pid, 'room.open', { roomId: r.id }, { kind: 'agent', name: b.author || 'Navigator' });
+        targetRoomId = r.id;
+      }
+      if (b.docId) {
+        invoke(pid, 'doc.select', { docId: b.docId, roomId: b.roomId }, { kind: 'agent', name: b.author || 'Navigator' });
+      }
+      let viewUrl = null;
+      if (b.itemId) {
+        const hit = findCanvasItem(ctx.state, b.itemId);
+        if (!hit || hit.item.deleted) fail(404, '找不到卡片：' + b.itemId);
+        invoke(pid, 'view.focus', { itemId: b.itemId }, { kind: 'agent', name: b.author || 'Navigator' });
+        targetRoomId = hit.room.id;
+        if (hit.item.kind === 'preview' || hit.item.kind === 'svg' || hit.item.kind === 'image') {
+          viewUrl = `${baseUrl()}/view/${pid}/${b.itemId}`;
+        }
+      }
+      const deepUrl = b.itemId
+        ? `${baseUrl()}/#p=${pid}&r=${targetRoomId}&i=${b.itemId}`
+        : `${baseUrl()}/#p=${pid}${targetRoomId ? '&r=' + targetRoomId : ''}`;
+      const targetUrl = (b.openView && viewUrl) ? viewUrl : deepUrl;
+      liveNav.seq += 1;
+      liveNav.projectId = pid;
+      liveNav.roomId = targetRoomId || null;
+      liveNav.itemId = b.itemId || null;
+      liveNav.docId = b.docId || null;
+      liveNav.openViewUrl = b.openView ? viewUrl : null;
+      liveNav.message = String(b.message || '').slice(0, 120);
+      liveNav.at = nowIso();
+      if (b.launchBrowser) {
+        try {
+          spawn('cmd', ['/c', 'start', '', targetUrl], { detached: true, stdio: 'ignore' }).unref();
+        } catch (err) { console.error('[open browser]', err.message); }
+      }
+      return sendJson(res, 200, { ok: true, url: targetUrl, deepUrl, viewUrl, liveNav });
     }
     if (p === '/api/templates' && req.method === 'GET') {
       return sendJson(res, 200, { templates: templateMeta(), roomKinds: ROOM_KINDS });
@@ -998,9 +1656,9 @@ const server = http.createServer(async (req, res) => {
       const b = await readBody(req);
       const actor = b.asAgent ? { kind: 'agent', name: b.author || 'Agent' } : { kind: 'human', name: studio.owner };
       const ctx = createProject({ name: b.name, template: b.template, description: b.description }, actor);
-      return sendJson(res, 201, { ok: true, project: ctx.project, state: ctx.state });
+      return sendJson(res, 201, { ok: true, project: ctx.project, state: ctx.state, location: makeLocation(ctx.id, ctx.state.ui.activeRoom) });
     }
-    if ((m = p.match(/^\/api\/projects\/([a-z0-9][a-z0-9-]*)(?:\/(state|ui|action|agent|events|export|upload))?$/))) {
+    if ((m = p.match(/^\/api\/projects\/([a-z0-9][a-z0-9-]*)(?:\/(state|ui|action|agent|events|export|upload|feedback|brief))?$/))) {
       const pid = m[1], sub = m[2] || '';
       if (!sub && req.method === 'PATCH') {
         const b = await readBody(req);
@@ -1042,6 +1700,18 @@ const server = http.createServer(async (req, res) => {
           fs.mkdirSync(pFiles(pid).exportsDir, { recursive: true });
           fs.writeFileSync(path.join(pFiles(pid).exportsDir, `SPEC-OUT-${pid}.md`), md, 'utf8');
         } catch (e) { console.error('export write failed:', e.message); }
+        return sendText(res, 200, md, 'text/markdown; charset=utf-8');
+      }
+      if (sub === 'feedback' && req.method === 'GET') {
+        const ctx = loadProject(pid);
+        return sendJson(res, 200, buildFeedback(ctx));
+      }
+      if (sub === 'brief' && req.method === 'GET') {
+        const ctx = loadProject(pid);
+        const md = buildBrief(ctx);
+        if (u.searchParams.get('format') === 'json') {
+          return sendJson(res, 200, { project: ctx.project, markdown: md, feedback: buildFeedback(ctx) });
+        }
         return sendText(res, 200, md, 'text/markdown; charset=utf-8');
       }
       if (sub === 'upload' && req.method === 'POST') {

@@ -23,22 +23,31 @@
       <div id="project-list"></div>
     </div>
     <div class="lp-sec">
-      <div class="lp-h">工作区 <button class="mini-btn" id="btn-new-room" title="新建工作区">+ 新建</button></div>
-      <div id="room-list"></div>
+      <div class="lp-h">工作区 <button class="mini-btn" id="btn-new-work-room" title="新建工作区">+ 新建</button></div>
+      <div id="room-list-work"></div>
+    </div>
+    <div class="lp-sec">
+      <div class="lp-h lp-h-learn">学习区 <button class="mini-btn" id="btn-new-learn-room" title="新建学习区">+ 新建</button></div>
+      <div id="room-list-learn"></div>
     </div>
     <div id="room-panel"></div>
   </div>
   <div class="sb-foot">
+    <button class="lp-link" id="btn-brief" title="复制给其他 Agent 快速接手的项目速览">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+      Agent 速览
+    </button>
     <button class="lp-link" id="btn-export">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
-      导出 SPEC-OUT
+      导出
     </button>
     <button class="lp-link" id="btn-help">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 015 .9c0 1.6-2.5 2-2.5 3.6M12 17.2v.2"/></svg>
-      运行说明
+      说明
     </button>
   </div>
 </aside>
+<div id="sb-backdrop"></div>
 <button id="btn-open-panel" class="float" title="展开侧栏">›</button>
 
 <main id="main">
@@ -85,8 +94,10 @@
     <span id="zoom-label">100%</span>
     <button id="zoom-in" title="放大 (+)">+</button>
     <span class="zb-sep"></span>
+    <button id="zoom-one" title="1:1 原始大小 (1)">1:1</button>
     <button id="zoom-fit" title="适应全板 (0)">适应</button>
   </div>
+  <div id="nav-banner" class="float hidden"></div>
 </main>
 
 <div id="popover" class="float hidden"></div>
@@ -98,6 +109,7 @@
 <div id="toast" class="hidden"></div>
 <div id="marquee" class="hidden"></div>
 <input type="file" id="file-input" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden>
+<script src="/render-md.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // agent工作室 · 命令行客户端（给 LLM / 终端用）
 // 用法：node agent.mjs <命令> ... ；环境变量 STUDIO_URL 可覆盖服务地址（默认 http://127.0.0.1:8780）
+import fs from 'node:fs';
 const BASE = process.env.STUDIO_URL || 'http://127.0.0.1:8780';
 const AUTHOR = process.env.STUDIO_AUTHOR || 'CLI';
 
@@ -94,14 +95,17 @@ async function main() {
 
   projects                                列出项目
   templates                               列出项目模板
-  new "名称" --template=review [--desc=…]  新建项目（模板：canvas / review / desk / flow / studio）
+  new "名称" --template=review [--desc=…]  新建项目（模板：canvas / review / desk / flow / studio / study）
   state <项目> [--json]                    项目摘要
   ui <项目> [--json]                       机器可读屏幕清单（活动工作区 / 相机 / 选中 / 可用控件）
   caps [--json]                            能力目录（全部动作 + 参数）
   canvas <项目> [工作区]                   画布摘要（卡片坐标 / 连线 / 批注）
   marks <项目> [工作区]                    未处理批注
   context <项目> <批注id>                  只取锚点小簇（锚点卡 + 批注线程 + 邻居）
-  do <项目> <action> [--k=v ...] [--json]  以 Agent 身份调动作（参数值自动 JSON 解析）
+  feedback <项目> [--json]                 人机裁决汇总（保留 / 否决 / 未处理批注 / 行动清单）
+  brief <项目> [--json]                    项目速览（供其他 Agent 一眼接手工作区与学习区）
+  open <项目> [--room=id] [--item=id] [--view] [--browser]  替用户切换/聚焦或打开新窗口
+  do <项目> <action> [--k=v ...] [--htmlFile=..] [--svgFile=..] [--json]  以 Agent 身份调动作
   watch <项目> [秒=20] [--types=a,b]       等新事件
   export <项目>                            打印 SPEC-OUT Markdown
 
@@ -223,6 +227,8 @@ async function main() {
     const args = {};
     for (const [k, v] of Object.entries(flags)) {
       if (k === 'json' || k === 'author') continue;
+      if (k === 'htmlFile') { args.html = fs.readFileSync(String(v), 'utf8'); continue; }
+      if (k === 'svgFile') { args.svg = fs.readFileSync(String(v), 'utf8'); continue; }
       args[k] = parseVal(v);
     }
     try {
@@ -231,15 +237,52 @@ async function main() {
       console.log(`✓ ${action} 已执行  rev=${j.state.meta.rev}`);
       if (j.result && Object.keys(j.result).length) {
         const r = j.result;
-        if (r.item) console.log(`  item ${r.item.id} @${r.item.x},${r.item.y}  ${r.item.kind === 'note' ? r.item.title : r.item.caption || ''}`);
+        if (r.item) console.log(`  item ${r.item.id} (${r.item.kind}) @${r.item.x},${r.item.y}  ${r.item.title || r.item.caption || ''}`);
         else if (r.mark) console.log(`  mark ${r.mark.id} [${r.mark.status}] ${r.mark.text.slice(0, 40)}`);
         else if (r.doc) console.log(`  doc ${r.doc.id} 《${r.doc.title}》 ${r.doc.blocks.length} 段`);
         else if (r.stage) console.log(`  stage ${r.stage.id} ${r.stage.name} [${r.stage.status} ${r.stage.progress}%]`);
         else if (r.agent) console.log(`  agent ${r.agent.id} ${r.agent.name} ${r.agent.status}`);
-        else if (r.room) console.log(`  room ${r.room.id} ${r.room.kind} ${r.room.name}`);
+        else if (r.room) console.log(`  room ${r.room.id} ${r.room.kind} [${r.room.section || 'work'}] ${r.room.name}`);
         else console.log('  ' + JSON.stringify(r).slice(0, 300));
+        if (r.location) console.log(`  位置：${r.location.viewUrl || r.location.itemUrl || r.location.roomUrl || r.location.projectUrl}${r.location.filePath ? '  文件：' + r.location.filePath : ''}`);
       }
     } catch (e) { die(e.message + (e.status === 403 ? '（该动作仅人可操作）' : '')); }
+    return;
+  }
+  if (cmd === 'feedback') {
+    const p = await resolveProject(positionals[0]);
+    const j = await getJson(`/api/projects/${p.id}/feedback`);
+    if (flags.json) return console.log(JSON.stringify(j, null, 2));
+    console.log(`══ 反馈汇总 · ${j.project.name} [${j.project.id}]`);
+    console.log(j.actionableSummary);
+    return;
+  }
+  if (cmd === 'brief') {
+    const p = await resolveProject(positionals[0]);
+    if (flags.json) {
+      const j = await getJson(`/api/projects/${p.id}/brief?format=json`);
+      return console.log(JSON.stringify(j, null, 2));
+    }
+    const r = await fetch(`${BASE}/api/projects/${p.id}/brief`);
+    const t = await r.text();
+    if (!r.ok) die('获取速览失败 HTTP ' + r.status);
+    console.log(t);
+    return;
+  }
+  if (cmd === 'open') {
+    const p = await resolveProject(positionals[0]);
+    const j = await postJson('/api/open', {
+      projectId: p.id,
+      roomId: flags.room || undefined,
+      itemId: flags.item || undefined,
+      docId: flags.doc || undefined,
+      openView: !!flags.view,
+      launchBrowser: !!flags.browser,
+      message: flags.msg || flags.message || '',
+      author: flags.author || AUTHOR,
+    });
+    if (flags.json) return console.log(JSON.stringify(j, null, 2));
+    console.log(`✓ 已推送导航信号：${j.url}${j.viewUrl ? '\n  独立视图：' + j.viewUrl : ''}`);
     return;
   }
   if (cmd === 'watch') {

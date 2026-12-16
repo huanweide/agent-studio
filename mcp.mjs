@@ -8,10 +8,13 @@ const TOOLS = [
   { name: 'studio_projects', description: '列出工作室里的全部项目（id、名称、模板、工作区数、未处理批注数）。', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_templates', description: '列出 5 个项目模板和 3 种工作区类型（canvas / desk / flow）。', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_capabilities', description: '列出全部动作（action）及参数说明。做任何操作前先读它，或直接尝试 studio_invoke。', inputSchema: { type: 'object', properties: {} } },
-  { name: 'studio_create_project', description: '新建项目。template: canvas（空白画布）/ review（评审板）/ desk（文档台）/ flow（流程台）/ studio（全功能）。', inputSchema: { type: 'object', properties: { name: { type: 'string' }, template: { type: 'string' }, description: { type: 'string' } }, required: ['name'] } },
+  { name: 'studio_create_project', description: '新建项目。template: canvas（空白画布）/ review（评审板）/ desk（文档台）/ flow（流程台）/ studio（全功能含学习区）/ study（纯学习与教学）。', inputSchema: { type: 'object', properties: { name: { type: 'string' }, template: { type: 'string' }, description: { type: 'string' } }, required: ['name'] } },
   { name: 'studio_state', description: '读某个项目的完整状态（rooms / items / marks / docs / flow / roster / ui）。项目参数可写 id 或名称的一部分。', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
-  { name: 'studio_ui', description: '读某个项目当前的机器可读屏幕清单：活动工作区、相机、选中、每区摘要、当前可用控件及其 action+args。不需要看截图。', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
-  { name: 'studio_invoke', description: '以 Agent 身份调用一个动作（加卡、写批注、回复、写文档、报流程进度、改工位等）。人与 Agent 共用同一套动作；仅人可做的动作（关单/重开/锁定文档/开始暂停流程/删工作区）会返回 403。', inputSchema: { type: 'object', properties: { project: { type: 'string' }, action: { type: 'string' }, args: { type: 'object' }, author: { type: 'string' } }, required: ['project', 'action'] } },
+  { name: 'studio_ui', description: '读某个项目当前的机器可读屏幕清单：活动工作区、相机、选中、每区摘要（含工作区/学习区分区）、当前可用控件及其 action+args。', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
+  { name: 'studio_invoke', description: '以 Agent 身份调用动作（支持 item.add kind:preview 传 html/url、kind:svg 传 svg 思维导图、room.create 传 section:work|learn、doc.create/append 贴讲义等）。返回含精确 URL 与文件路径；仅人动作返回 403。', inputSchema: { type: 'object', properties: { project: { type: 'string' }, action: { type: 'string' }, args: { type: 'object' }, author: { type: 'string' } }, required: ['project', 'action'] } },
+  { name: 'studio_feedback', description: '读取结构化人机反馈汇总：保留的方案、否决的方案、未处理批注线程及可执行中文行动清单。', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
+  { name: 'studio_brief', description: '生成给其他 Agent 快速接手的项目速览（Markdown）：含工作区产出、学习区架构说明与讲义、当前待办与链接。', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
+  { name: 'studio_open', description: '替用户打开/切换到指定项目、工作区、文档或聚焦某张卡片；openView=true 推送独立全屏视图链接，launchBrowser=true 直接拉起默认浏览器窗口。', inputSchema: { type: 'object', properties: { project: { type: 'string' }, roomId: { type: 'string' }, itemId: { type: 'string' }, docId: { type: 'string' }, openView: { type: 'boolean' }, launchBrowser: { type: 'boolean' }, message: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_export', description: '导出项目的 SPEC-OUT Markdown（概览 / 工作区 / 产出 / 批注台账 / 未决问题 / 最近事件）。', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
 ];
 
@@ -52,7 +55,7 @@ async function call(name, a = {}) {
     }
     case 'studio_create_project': {
       const j = await http('POST', '/api/projects', { name: a.name, template: a.template || 'canvas', description: a.description || '', asAgent: true, author: AUTHOR });
-      return `已创建项目「${j.project.name}」 id=${j.project.id} 模板=${j.project.template} 工作区=${j.state.rooms.map((r) => r.name).join('、')}`;
+      return `已创建项目「${j.project.name}」 id=${j.project.id} 模板=${j.project.template} 工作区=${j.state.rooms.map((r) => `${r.name}[${r.section || 'work'}]`).join('、')}\nurl=${j.location?.projectUrl || BASE + '/#p=' + j.project.id}`;
     }
     case 'studio_state': {
       const p = await resolve(a.project);
@@ -67,7 +70,26 @@ async function call(name, a = {}) {
     case 'studio_invoke': {
       const p = await resolve(a.project);
       const j = await http('POST', `/api/projects/${p.id}/agent`, { action: a.action, args: a.args || {}, author: a.author || AUTHOR });
-      return `✓ ${a.action} 已执行\nresult: ${JSON.stringify(j.result).slice(0, 1200)}`;
+      const loc = j.result && j.result.location ? `\nlocation: ${JSON.stringify(j.result.location)}` : '';
+      return `✓ ${a.action} 已执行${loc}\nresult: ${JSON.stringify(j.result).slice(0, 1200)}`;
+    }
+    case 'studio_feedback': {
+      const p = await resolve(a.project);
+      const j = await http('GET', `/api/projects/${p.id}/feedback`);
+      return JSON.stringify(j, null, 2);
+    }
+    case 'studio_brief': {
+      const p = await resolve(a.project);
+      const r = await fetch(`${BASE}/api/projects/${p.id}/brief`);
+      return await r.text();
+    }
+    case 'studio_open': {
+      const p = await resolve(a.project);
+      const j = await http('POST', '/api/open', {
+        projectId: p.id, roomId: a.roomId, itemId: a.itemId, docId: a.docId,
+        openView: !!a.openView, launchBrowser: !!a.launchBrowser, message: a.message || '', author: AUTHOR,
+      });
+      return `✓ 已打开/定位：${j.url}${j.viewUrl ? '\nviewUrl: ' + j.viewUrl : ''}`;
     }
     case 'studio_export': {
       const p = await resolve(a.project);
