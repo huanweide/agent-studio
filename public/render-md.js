@@ -39,8 +39,8 @@
     return { content: str.slice(idx + 1), end: str.length };
   }
 
-  function texToHtml(raw) {
-    let s = String(raw || '').trim().replace(/\\_/g, '\x00US\x00');
+  function texToHtmlInner(raw) {
+    let s = String(raw || '').trim();
     // Handle \frac{a}{b} iteratively (supports nesting)
     const replaceFrac = (input) => {
       let out = '', i = 0;
@@ -54,7 +54,7 @@
             while (input[k] === ' ') k++;
             const den = readBraced(input, k);
             if (den) {
-              out += `<span class="m-frac"><span class="m-num">${texToHtml(num.content)}</span><span class="m-den">${texToHtml(den.content)}</span></span>`;
+              out += `<span class="m-frac"><span class="m-num">${texToHtmlInner(num.content)}</span><span class="m-den">${texToHtmlInner(den.content)}</span></span>`;
               i = den.end;
               continue;
             }
@@ -67,11 +67,11 @@
     s = replaceFrac(s);
 
     // Handle \sqrt{x}
-    s = s.replace(/\\sqrt\{([^{}]+)\}/g, (_, a) => `<span class="m-sqrt">√<span class="m-rad">${texToHtml(a)}</span></span>`);
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, (_, a) => `<span class="m-sqrt">√<span class="m-rad">${texToHtmlInner(a)}</span></span>`);
     // Handle \text{...}, \mathrm{...}, \mathbf{...}, \hat{x}, \bar{x}
     s = s.replace(/\\(?:text|mathrm)\{([^{}]+)\}/g, (_, a) => `<span class="m-rm">${esc(a)}</span>`);
     s = s.replace(/\\mathbf\{([^{}]+)\}/g, (_, a) => `<b class="m-bf">${esc(a)}</b>`);
-    s = s.replace(/\\(?:hat|bar)\{([^{}]+)\}/g, (_, a) => `<span class="m-over">${texToHtml(a)}</span>`);
+    s = s.replace(/\\(?:hat|bar)\{([^{}]+)\}/g, (_, a) => `<span class="m-over">${texToHtmlInner(a)}</span>`);
     s = s.replace(/\\left([(\[{|])/g, '$1').replace(/\\right([)\]}|])/g, '$1');
     s = s.replace(/\\(log|ln|sin|cos|tan|exp|max|min|lim|arg|Pr|Var|Cov)\b/g, '<span class="m-rm">$1</span>');
     s = s.replace(/\\([A-Za-z]+)/g, (m, cmd) => (GREEK[cmd] ? GREEK[cmd] : esc(cmd)));
@@ -82,9 +82,13 @@
     s = s.replace(/_\{([^{}]+)\}/g, (_, a) => `<sub>${a}</sub>`);
     s = s.replace(/\^([A-Za-z0-9′*+-])/g, '<sup>$1</sup>');
     s = s.replace(/_([A-Za-z0-9])/g, '<sub>$1</sub>');
+    return s;
+  }
 
-    // Restore escaped underscores \_ -> _
-    return s.replace(/\x00US\x00/g, '_');
+  function texToHtml(raw) {
+    // Only mask/unmask escaped underscores \_ at the outer boundary so nested calls don't re-parse restored underscores
+    const masked = String(raw || '').trim().replace(/\\_/g, '\x00US\x00');
+    return texToHtmlInner(masked).replace(/\x00US\x00/g, '_');
   }
 
   function renderInline(raw) {
@@ -240,5 +244,5 @@
     return out.join('');
   }
 
-  window.StudioMD = { render };
+  (typeof window !== 'undefined' ? window : globalThis).StudioMD = { render, texToHtml };
 })();

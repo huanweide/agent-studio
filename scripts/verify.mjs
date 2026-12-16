@@ -1,16 +1,67 @@
-// 自动化端到端验收脚本：协议/安全 + MCP stdio + 双视口 Playwright 真浏览器检查
+// 自动化端到端验收脚本：支持完整模式（含双视口浏览器）与 --ci 沙箱无浏览器模式
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import net from 'node:net';
+import vm from 'node:vm';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require('C:/Users/Administrator/node_modules/playwright-core/index.js');
+const IS_CI = process.argv.includes('--ci');
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const SHOT_DIR = path.join(ROOT, 'docs', 'screenshots');
 
-const BASE = process.env.STUDIO_URL || 'http://127.0.0.1:8780';
-const EDGE_PATH = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const SHOT_DIR = path.resolve('docs/screenshots');
+let BASE = process.env.STUDIO_URL || 'http://127.0.0.1:8780';
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+async function waitForHealth(url, timeoutMs = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    try {
+      const r = await fetch(`${url}/api/health`);
+      if (r.ok) return;
+    } catch { /* retrying */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`服务在 ${timeoutMs}ms 内未就绪: ${url}`);
+}
+
+function resolvePlaywright() {
+  const candidates = [
+    process.env.PLAYWRIGHT_PATH,
+    'playwright-core',
+    path.join(os.homedir(), 'node_modules', 'playwright-core', 'index.js'),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    try { return require(c); } catch { /* next */ }
+  }
+  throw new Error('找不到 playwright-core，请设置 PLAYWRIGHT_PATH 或安装 playwright-core');
+}
+
+function resolveBrowserPath() {
+  if (process.env.BROWSER_PATH && fs.existsSync(process.env.BROWSER_PATH)) return process.env.BROWSER_PATH;
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ]
+    : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
+  return candidates.find((p) => fs.existsSync(p));
+}
 
 async function req(method, urlPath, body) {
   const r = await fetch(BASE + urlPath, {
@@ -24,8 +75,28 @@ async function req(method, urlPath, body) {
   return { status: r.status, ok: r.ok, headers: r.headers, data: json, text };
 }
 
+function testRenderMdUnit() {
+  console.log('0) 离线 Markdown & LaTeX 渲染器单元测试...');
+  const code = fs.readFileSync(path.join(ROOT, 'public', 'render-md.js'), 'utf8');
+  const ctx = { window: {}, globalThis: {} };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(code, ctx);
+  const { render, texToHtml } = ctx.window.StudioMD || ctx.StudioMD;
+  assert.ok(typeof render === 'function' && typeof texToHtml === 'function');
+
+  // 回归校验：嵌套 \frac 里的转义下划线 \_ 不能在回溯时触发二次下标
+  const fHtml = texToHtml('\\frac{T_{full\\_state}}{T_{ui}}');
+  assert.ok(fHtml.includes('full_state'), `应保留字面下划线 full_state: ${fHtml}`);
+  assert.ok(!fHtml.includes('<sub>s</sub>'), `不应误触发 secondary 下标: ${fHtml}`);
+
+  // XSS 与 SVG 净化校验
+  const xss = render('<svg viewBox="0 0 10 10"><script>alert(1)</script><rect onload="x()" width="10" height="10"/></svg>');
+  assert.ok(!xss.includes('<script>') && !xss.includes('onload='), `SVG 未正确净化: ${xss}`);
+  console.log('   ✓ render-md 公式递归下划线回归 + SVG XSS 净化通过');
+}
+
 async function testProtocolAndSecurity() {
-  console.log('1) 协议、权限与沙箱安全检查...');
+  console.log('1) 协议、权限、沙箱安全与运行仪表检查...');
   const h = await req('GET', '/api/health');
   assert.equal(h.status, 200);
   assert.equal(h.data.ok, true);
@@ -44,14 +115,12 @@ async function testProtocolAndSecurity() {
   assert.ok(workCanvas && workDesk && workFlow && learnCanvas, 'studio 模板应同时包含工作区与学习区');
 
   try {
-    // 兼容无 section 的旧房间自动归类
     const rCreate = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'room.create', args: { kind: 'canvas', name: '第二学习画布', section: 'learn' },
     });
     assert.equal(rCreate.status, 200);
     assert.equal(rCreate.data.result.room.section, 'learn');
 
-    // preview HTML 模式 + 更新
     const pv1 = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'item.add',
       args: {
@@ -72,15 +141,13 @@ async function testProtocolAndSecurity() {
     assert.equal(pvUpd.status, 200);
     assert.equal(pvUpd.data.result.item.assetRev, 2);
 
-    // preview URL 模式
     const pv2 = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'item.add',
-      args: { roomId: workCanvas.id, kind: 'preview', title: '本地URL原型', url: 'http://127.0.0.1:8780/api/health' },
+      args: { roomId: workCanvas.id, kind: 'preview', title: '本地URL原型', url: `${BASE}/api/health` },
     });
     assert.equal(pv2.status, 200);
     assert.equal(pv2.data.result.item.previewMode, 'url');
 
-    // svg 模式 + 独立全屏页 /view/
     const svgRes = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'item.add',
       args: { roomId: learnCanvas.id, kind: 'svg', title: '测试导图', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#eee"/></svg>' },
@@ -90,7 +157,6 @@ async function testProtocolAndSecurity() {
     assert.equal(viewPage.status, 200);
     assert.ok(viewPage.text.includes('sandbox="allow-scripts"'));
 
-    // normText 兼容字面 \\n，flow.check 允许 Agent 直接打勾
     const noteEsc = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'item.add', args: { roomId: workCanvas.id, kind: 'note', title: '换行测试', text: '第一行\\n第二行' },
     });
@@ -103,7 +169,6 @@ async function testProtocolAndSecurity() {
     assert.equal(chk.status, 200);
     assert.equal(chk.data.result.stage.status, 'done');
 
-    // 403 仅人动作拦截 & 423 文档锁定拦截
     const doc = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'doc.create', args: { roomId: workDesk.id, title: '锁测试', text: '第一段' },
     });
@@ -121,7 +186,6 @@ async function testProtocolAndSecurity() {
     });
     assert.equal(append423.status, 423);
 
-    // 评审 + 批注 → feedback & brief 验证
     await req('POST', `/api/projects/${pid}/action`, { action: 'item.review', args: { id: pvId, verdict: 'kept' } });
     await req('POST', `/api/projects/${pid}/action`, { action: 'mark.create', args: { roomId: workCanvas.id, itemId: pvId, text: '按钮改成圆角' } });
     const fb = await req('GET', `/api/projects/${pid}/feedback`);
@@ -133,15 +197,26 @@ async function testProtocolAndSecurity() {
     const br = await req('GET', `/api/projects/${pid}/brief`);
     assert.equal(br.status, 200);
     assert.ok(br.text.includes('工作区产出') && br.text.includes('学习区与架构说明') && br.text.includes('按钮改成圆角'));
+
+    // 运行仪表 /api/metrics 验证
+    const met = await req('GET', '/api/metrics');
+    assert.equal(met.status, 200);
+    assert.equal(met.data.ok, true);
+    assert.ok(met.data.requests.total >= 5, 'metrics 应统计 HTTP 请求总数');
+    assert.ok(met.data.actions.agent >= 1 && met.data.actions.human >= 1, 'metrics 应区分 human 与 agent 动作');
+    assert.equal(typeof met.data.requests.p50Ms, 'number');
   } finally {
     await req('DELETE', `/api/projects/${pid}`);
   }
-  console.log('   ✓ 协议、403/423、CSP 沙箱、feedback/brief 全部通过');
+  console.log('   ✓ 协议、403/423、CSP 沙箱、feedback/brief、metrics 全部通过');
 }
 
 async function testMcp() {
   console.log('2) MCP stdio 工具链检查...');
-  const proc = spawn('node', ['mcp.mjs'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const proc = spawn(process.execPath, [path.join(ROOT, 'mcp.mjs')], {
+    env: { ...process.env, STUDIO_URL: BASE },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   const lines = [];
   let buf = '';
   proc.stdout.on('data', (c) => {
@@ -165,7 +240,7 @@ async function testMcp() {
 
   send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
   const init = await waitId(1);
-  assert.ok(init.result.serverInfo.name === 'agent-studio');
+  assert.equal(init.result.serverInfo.name, 'agent-studio');
 
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
   const list = await waitId(2);
@@ -174,13 +249,19 @@ async function testMcp() {
     assert.ok(names.includes(need), `缺少 MCP 工具 ${need}`);
   }
 
-  send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'studio_brief', arguments: { project: '尊途 · AI小说工作台' } } });
-  const br = await waitId(3);
-  assert.ok(!br.result.isError && br.result.content[0].text.includes('尊途 · AI小说工作台'));
+  // 创建一个临时测试项目确保 --ci 空库下也能真实测试 brief/feedback
+  const tmp = await req('POST', '/api/projects', { name: '__mcp_tmp__', template: 'studio', asAgent: true });
+  try {
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'studio_brief', arguments: { project: tmp.data.project.id } } });
+    const br = await waitId(3);
+    assert.ok(!br.result.isError && br.result.content[0].text.includes('__mcp_tmp__'));
 
-  send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'studio_feedback', arguments: { project: '尊途 · AI小说工作台' } } });
-  const fb = await waitId(4);
-  assert.ok(!fb.result.isError && fb.result.content[0].text.includes('actionableSummary'));
+    send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'studio_feedback', arguments: { project: tmp.data.project.id } } });
+    const fb = await waitId(4);
+    assert.ok(!fb.result.isError && fb.result.content[0].text.includes('actionableSummary'));
+  } finally {
+    await req('DELETE', `/api/projects/${tmp.data.project.id}`);
+  }
 
   proc.stdin.end();
   console.log(`   ✓ MCP (${names.length} 工具) 实测通过`);
@@ -188,15 +269,17 @@ async function testMcp() {
 
 async function testBrowser() {
   console.log('3) 双视口真浏览器与交互验收...');
+  const { chromium } = resolvePlaywright();
+  const executablePath = resolveBrowserPath();
+  if (!executablePath) throw new Error('找不到本地 Edge/Chrome，请设置 BROWSER_PATH');
   fs.mkdirSync(SHOT_DIR, { recursive: true });
-  const browser = await chromium.launch({ executablePath: EDGE_PATH, headless: true });
+  const browser = await chromium.launch({ executablePath, headless: true });
   const errors = [];
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
-  // 打开真实自举项目 agent-0l28（含拓扑连线、分区、风格原型、红心批注、勾选流程台、学习区）
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-project]');
   await page.locator('[data-project]').filter({ hasText: 'agent工作室 · 自举迭代' }).click();
@@ -205,7 +288,7 @@ async function testBrowser() {
   await page.waitForSelector('.card.preview[data-id]');
   await page.waitForTimeout(450);
 
-  // 验证自由模式常开：直接滚轮缩放（不按 Ctrl）
+  // 直接滚轮缩放（不按 Ctrl）
   const zBefore = await page.locator('#zoom-label').textContent();
   await page.mouse.move(720, 420);
   await page.mouse.wheel(0, -180);
@@ -213,7 +296,7 @@ async function testBrowser() {
   const zAfter = await page.locator('#zoom-label').textContent();
   assert.notEqual(zBefore, zAfter, `直接滚轮应改变缩放 (${zBefore} -> ${zAfter})`);
 
-  // 验证自由模式常开：左键拖空白平移画布
+  // 左键拖空白平移画布
   const tBefore = await page.locator('#world').evaluate((el) => el.style.transform);
   await page.mouse.move(500, 120);
   await page.mouse.down();
@@ -235,7 +318,7 @@ async function testBrowser() {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(120);
 
-  // 验证点击 preview 卡进入交互，按 Esc 退出
+  // 点击 preview 卡进入交互，按 Esc 退出
   await page.locator('.card.preview .pv-shield').first().click({ force: true });
   await page.waitForTimeout(120);
   assert.equal(await page.locator('.card.preview.interactive').count(), 1, '点击 preview 遮罩应进入交互态');
@@ -243,7 +326,7 @@ async function testBrowser() {
   await page.waitForTimeout(120);
   assert.equal(await page.locator('.card.preview.interactive').count(), 0, '按 Esc 应退出交互态');
 
-  // 切到工作区「流程台」，确认无 % 且有勾选钮，并截图 flow-checklist.png
+  // 切到工作区「流程台」，确认无 % 且有勾选钮
   await page.locator('#room-list-work .lp-item').filter({ hasText: '流程台' }).click();
   await page.waitForSelector('.stage-chk');
   const flowText = await page.locator('#view-flow').textContent();
@@ -251,16 +334,24 @@ async function testBrowser() {
   await page.waitForTimeout(200);
   await page.screenshot({ path: path.join(SHOT_DIR, 'flow-checklist.png') });
 
-  // 切到学习区「讲义与说明」，检查表格、代码块与修复后的公式（不含 \<sub>）并截图 learn-desk-math.png
+  // 切到学习区「讲义与说明」，验证修复后的公式不含 <sub>s</sub> 且截图
   await page.locator('#room-list-learn .lp-item').filter({ hasText: '讲义与说明' }).click();
   await page.waitForSelector('.md-math-block');
   await page.waitForSelector('.md-code-wrap');
   const mathHtml = await page.locator('.md-math-block').first().innerHTML();
-  assert.ok(!mathHtml.includes('\\<sub>'), `公式不应出现 \\<sub> 误解析: ${mathHtml}`);
+  assert.ok(!mathHtml.includes('\\<sub>') && !mathHtml.includes('full<sub>s</sub>'), `公式存在下划线误解析: ${mathHtml}`);
   await page.waitForTimeout(200);
   await page.screenshot({ path: path.join(SHOT_DIR, 'learn-desk-math.png') });
 
-  // 切回主画布并适应全板，保持干净停留状态
+  // 切到学习区「架构与导图」，适应全板并截第 4 张横图 learn-mindmap.png
+  await page.locator('#room-list-learn .lp-item').filter({ hasText: '架构与导图' }).click();
+  await page.waitForSelector('.card.svg[data-id]');
+  await page.waitForTimeout(200);
+  await page.click('#zoom-fit');
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: path.join(SHOT_DIR, 'learn-mindmap.png') });
+
+  // 切回主画布并适应全板
   await page.locator('#room-list-work .lp-item').filter({ hasText: '主画布' }).click();
   await page.waitForSelector('.card.preview[data-id]');
   await page.click('#zoom-fit');
@@ -276,7 +367,7 @@ async function testBrowser() {
   assert.ok(await vp2.locator('#pic').isVisible(), '独立全屏视图应加载 SVG 图像');
   await vp2.close();
 
-  // 420x820 窄侧边栏视口验收（切到 agent-0l28 截窄屏图）
+  // 420x820 窄侧边栏视口验收
   const narrowCtx = await browser.newContext({ viewport: { width: 420, height: 820 } });
   const np = await narrowCtx.newPage();
   np.on('pageerror', (e) => errors.push('narrow pageerror: ' + e.message));
@@ -293,10 +384,39 @@ async function testBrowser() {
 
   await browser.close();
   assert.equal(errors.length, 0, '浏览器存在报错: ' + errors.join('; '));
-  console.log('   ✓ 1440x900 自由缩放/平移/交互锁/学习讲义 + 420x820 窄侧栏零溢出全通过');
+  console.log('   ✓ 1440x900 四横图场景 + 420x820 窄侧栏零溢出全通过');
 }
 
-await testProtocolAndSecurity();
-await testMcp();
-await testBrowser();
-console.log('ALL VERIFICATIONS PASSED.');
+async function main() {
+  testRenderMdUnit();
+  let child = null;
+  let tmpDataDir = null;
+  try {
+    if (IS_CI) {
+      const port = await getFreePort();
+      tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-studio-ci-'));
+      BASE = `http://127.0.0.1:${port}`;
+      child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
+        env: { ...process.env, PORT: String(port), STUDIO_DATA_DIR: tmpDataDir },
+        stdio: 'ignore',
+      });
+      await waitForHealth(BASE);
+      console.log(`[CI] 已在临时端口 ${port} 拉起隔离服务 (${tmpDataDir})`);
+    }
+    await testProtocolAndSecurity();
+    await testMcp();
+    if (!IS_CI) await testBrowser();
+    else console.log('3) [CI 模式] 跳过真浏览器 UI 截图验收（本机完整模式可执行 npm run verify）');
+    console.log('ALL VERIFICATIONS PASSED.');
+  } finally {
+    if (child && !child.killed) {
+      child.kill();
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    if (tmpDataDir && fs.existsSync(tmpDataDir)) {
+      fs.rmSync(tmpDataDir, { recursive: true, force: true });
+    }
+  }
+}
+
+await main();

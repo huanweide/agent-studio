@@ -1,0 +1,216 @@
+<div align="center">
+
+[简体中文](README.md) | English
+
+# agent-studio (`agent工作室`)
+
+**An infinite canvas & MCP workspace shared by humans and AI agents — zero screenshots, zero dependencies, local-first.**
+
+[![Release](https://img.shields.io/badge/Release-v1.1.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0)
+[![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-second-quick-start)
+[![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-verified-capabilities--boundaries)
+[![MCP](https://img.shields.io/badge/MCP-11_Tools-2F6FEB?style=flat-square)](#-install-agent-skill--mcp)
+[![Skill](https://img.shields.io/badge/Skill-Ready-C2501F?style=flat-square)](skills/agent-studio/SKILL.md)
+[![License](https://img.shields.io/badge/License-MIT-6E6A5E?style=flat-square)](LICENSE)
+
+<br>
+
+![agent-studio walkthrough showing the free-mode canvas with labeled arrows and live UI previews, checklist flow board, offline math/code study desk, and SVG architecture mindmap](docs/screenshots/hero-demo.gif)
+
+[Download Release](https://github.com/huanweide/agent-studio/releases/latest) · [Install Skill](#-install-agent-skill--mcp) · [Live Views](#-live-views) · [Quick Start](#-30-second-quick-start) · [Capabilities](#-verified-capabilities--boundaries) · [Checks & CLI](#-engineering-checks--cli)
+
+</div>
+
+---
+
+Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` stores each project in a plain local directory and routes **both human clicks and agent MCP calls through the same `invoke()` bus** — humans review directly on the canvas while agents inspect `studio_ui` and `studio_feedback` without taking screenshots.
+
+## Who Is This For
+
+| If you want to… | Start here | What happens |
+|---|---|---|
+| **Compare live UI prototypes side by side** | Create a `review` or `studio` project | Agents place sandboxed HTML previews on the canvas; you mark `✓ Keep` / `✕ Reject` and pin notes |
+| **Graph architecture & hand off across agents** | Add cards → `edge.add` → `canvas.arrange` | Server lays out DAG layers with labeled arrows, wraps zones, and compiles `studio_brief` |
+| **Learn while building (docs, math, mindmaps)** | Open the blue **Learn** section or `study` template | Offline Markdown, tables, copyable code, LaTeX math, and zoomable SVG mindmaps |
+| **Track agent progress without fake percentages** | Switch to the **Flow** checklist | Agents tick stages with `flow.check` (`✓ Done`); progress bar reflects `done / total` |
+
+---
+
+## Live Views
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/hero-canvas.png" alt="Free-mode canvas with labeled DAG arrows, semantic zones, sandboxed UI previews, and pulsing heart feedback badges" />
+      <p><b>Free-Mode Canvas</b>: Scroll directly to zoom, drag blank space to pan, double-click to drop a note. Agents connect cards with labeled arrows, auto-layout DAGs, and trigger pulsing <code>♥</code> badges on pending feedback.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/flow-checklist.png" alt="Agent-driven checklist flow view showing completed checkmarks without percentage guessing" />
+      <p><b>Agent Checklist Flow</b>: No invented percentages. Agents check off stages via <code>flow.check</code> while humans retain one-click override on any stage circle.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/learn-desk-math.png" alt="Offline study desk rendering Markdown tables, syntax-styled code blocks, and LaTeX formulas" />
+      <p><b>Offline Study Desk</b>: Zero external CDN calls. Renders Markdown tables, copyable code blocks, LaTeX equations, and sanitized inline SVGs; locking a doc returns <code>423</code> to agents.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/learn-mindmap.png" alt="Learn-zone architecture diagram and SVG mindmap with standalone zoomable view" />
+      <p><b>Architecture & SVG Mindmaps</b>: Agents embed crisp diagrams with <code>kind: "svg"</code> in the Learn section; pan/zoom right on the canvas or pop open a standalone full-screen view.</p>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/screenshots/narrow-sidebar.png" width="220" alt="Responsive 420x820 narrow IDE side-pane layout with collapsed drawer and zero horizontal overflow" />
+    </td>
+    <td valign="middle">
+      <h3>IDE Side-Pane Friendly (≤ 720px)</h3>
+      <p>Fits cleanly inside Antigravity / VS Code / Cursor side-pane webviews without breaking layout:</p>
+      <ul>
+        <li><b>Auto-collapsed drawer</b>: Sidebar tucks away into a one-tap slide-out drawer</li>
+        <li><b>Decluttered canvas</b>: Hides the minimap and tightens the top bar automatically</li>
+        <li><b>Verified zero overflow</b>: Playwright checks confirm <code>scrollWidth &lt;= innerWidth</code> at <code>420×820</code></li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Verified Capabilities & Boundaries
+
+| Capability | Verified Spec | Notes |
+|---|---|---|
+| **Runtime footprint** | `0` npm dependencies | Pure Node.js 18+ HTTP server + vanilla JS/CSS + offline Markdown/math renderer |
+| **Action bus** | `44` unified actions | Canvas (`note`/`image`/`preview`/`svg`), labeled edges, zones, DAG layout, docs, checklists |
+| **MCP & CLI** | `11` MCP tools · `17` CLI commands | Machine-readable `studio_ui`, `studio_feedback`, `studio_brief`, plus `doctor` & `metrics` CLI |
+| **Human guardrails** | `403` / `423` + CSP `sandbox` | Agents cannot resolve marks (`403`) or edit locked docs (`423`); previews run with `sandbox allow-scripts` |
+| **Observability & CI** | `/api/metrics` + GitHub Actions | Tracks p50/p95 latency, human/agent ratio & error log; PRs run `lint` + `verify:ci` |
+| **Built-in LLM weights** | ❌ Not included | Connects to your existing MCP/CLI agents (Antigravity, Claude Code, Codex, Cursor) |
+| **Cloud sync / multiplayer CRDT** | ❌ Not included | Single-user + multi-agent local-first storage under `studio-data/projects/<id>/` |
+
+### How It Compares
+
+> Inspired by Figma/Miro's spatial canvas and Claude Artifacts' isolated previews, with local filesystem ownership and native MCP control added from day one.
+
+| Aspect | Chat + Artifacts | Generic Whiteboards | **agent-studio** |
+|---|---|---|---|
+| **Side-by-side selection** | Buried in scrollback | Manual copying, no agent verdict | Built-in `kept`/`rejected` + pinned marks compiled into `studio_feedback` |
+| **Agent perception** | Re-reads long text history | Requires screenshots | Reads `studio_ui` JSON manifest + invokes exact button actions |
+| **Multi-agent handoff** | Re-summarize manually | Export static image | One-click `studio_brief` with Work outputs + Learn architecture & notes |
+| **Data ownership** | Cloud session | Proprietary cloud | Plain `project.json` / `state.json` / `events.jsonl` / `assets/` on disk |
+
+---
+
+## 30-Second Quick Start
+
+Requires **Node.js 18+** (no `npm install`):
+
+```bash
+git clone https://github.com/huanweide/agent-studio.git
+cd agent-studio
+node server.mjs
+```
+
+Open **<http://127.0.0.1:8780/>** (optionally seed interactive demos with `node scripts/seed-demo.mjs`).
+
+### Download Pre-packaged Release
+
+Prefer a standalone archive without `git`? Grab **`agent-studio-v1.1.0.zip`** or **`agent-studio-skill-v1.1.0.zip`** from [**Releases v1.1.0**](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0), unzip, and run `node server.mjs`.
+
+---
+
+## Install Agent Skill & MCP
+
+Give your coding agent the full collaboration protocol ([`skills/agent-studio/SKILL.md`](skills/agent-studio/SKILL.md)):
+
+```bash
+# macOS / Linux (e.g. ~/.agents/skills or ~/.claude/skills)
+mkdir -p ~/.agents/skills/agent-studio && curl -fsSL https://raw.githubusercontent.com/huanweide/agent-studio/main/skills/agent-studio/SKILL.md -o ~/.agents/skills/agent-studio/SKILL.md
+```
+
+```powershell
+# Windows PowerShell
+New-Item -ItemType Directory -Force "$HOME\.agents\skills\agent-studio" | Out-Null
+Invoke-WebRequest "https://raw.githubusercontent.com/huanweide/agent-studio/main/skills/agent-studio/SKILL.md" -OutFile "$HOME\.agents\skills\agent-studio\SKILL.md"
+```
+
+Or download **`agent-studio-skill-v1.1.0.zip`** directly from [GitHub Releases](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0).
+
+### Connect via MCP
+
+Add to your MCP client config (e.g. `mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "agent-studio": {
+      "command": "node",
+      "args": ["/absolute/path/to/agent-studio/mcp.mjs"],
+      "env": { "STUDIO_URL": "http://127.0.0.1:8780" }
+    }
+  }
+}
+```
+
+---
+
+## Architecture & Data Flow
+
+```text
+Human (Browser / Side-Pane) ── POST /action ──┐
+                                              ├──▶ server.mjs :: invoke() ──▶ studio-data/projects/<id>/
+Agent (MCP / CLI)           ── POST /agent  ──┘       │                         ├── project.json & state.json
+       ▲                                              │                         ├── events.jsonl (append-only)
+       └── GET /ui · /feedback · /brief ──────────────┘                         └── assets/ & exports/
+                                                      ▼
+                                            /p/:id/raw/*.html (CSP sandbox)
+                                            /view/:id/:itemId (standalone zoom view)
+```
+
+Human clicks and agent tool calls converge on `invoke()` (`server.mjs`), updating disk state atomically while pushing live updates to the browser and recording latency/error telemetry under `/api/metrics`.
+
+<details>
+<summary>Expand: Repository layout &amp; all 11 MCP tools</summary>
+
+```text
+agent-studio/
+├── server.mjs                  # HTTP server, invoke() bus, DAG layout, /api/metrics telemetry
+├── mcp.mjs                     # MCP stdio JSON-RPC server (11 tools)
+├── agent.mjs                   # CLI client (17 commands including doctor & metrics)
+├── lib/                        # store.mjs, templates.mjs (6 templates), capabilities.mjs (44 actions)
+├── public/                     # index.html, styles.css, render-md.js (offline MD/Math/SVG), app.js
+├── skills/agent-studio/        # Open-source Agent Skill (SKILL.md)
+├── .agents/skills/verify-agent-studio/  # Repo-local verification skill
+├── .github/workflows/ci.yml    # GitHub Actions CI gate (lint + verify:ci)
+└── scripts/                    # art.mjs, seed-demo.mjs, lint.mjs, verify.mjs, build-release.ps1
+```
+
+**11 MCP tools**: `studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export`.
+
+</details>
+
+---
+
+## Engineering Checks & CLI
+
+| Command | Purpose |
+|---|---|
+| `npm run lint` | Syntax check, version sync, secret/path leak scan, README link & aspect-ratio lock check |
+| `npm run check` | Identical to CI: runs `lint` + isolated headless `verify:ci` on an ephemeral port |
+| `npm run verify` | Full end-to-end suite including dual-viewport Edge Playwright assertions & screenshot updates |
+| `npm run doctor` | Health check covering Node version, core files, live HTTP status, 5xx errors & project files |
+| `npm run metrics` | Live dashboard: request counts, p50/p95/max latency, human vs. agent actions & recent errors |
+| `npm run pack:release` | Builds clean app & standalone skill archives plus `SHA256SUMS.txt` |
+
+- **Roadmap**: One-click SVG/PNG export on canvas zones; keyboard quick-filter for pending `♥` marks; multi-theme toggle (`Warm Paper` / `Dark Workbench`).
+- **License**: [MIT](LICENSE)
+
+<div align="center">
+
+If `agent-studio` saves you from scrolling through endless AI chat logs, consider giving it a ⭐ **Star**!
+
+</div>

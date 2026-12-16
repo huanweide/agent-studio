@@ -1,0 +1,161 @@
+// agent工作室 · 零依赖静态质量与门面排版检查（npm run lint）
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+let passed = 0;
+let failed = 0;
+
+function ok(label, detail = '') {
+  passed += 1;
+  console.log(`✓ ${label}${detail ? ' — ' + detail : ''}`);
+}
+function fail(label, detail = '') {
+  failed += 1;
+  console.error(`✗ ${label}${detail ? ' — ' + detail : ''}`);
+}
+
+function collectFiles(dir, exts, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (['.git', 'node_modules', 'studio-data', 'dist', '.tmp'].includes(ent.name)) continue;
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) collectFiles(p, exts, out);
+    else if (exts.some((e) => ent.name.endsWith(e))) out.push(p);
+  }
+  return out;
+}
+
+function readImageSize(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.png' && buf.length >= 24 && buf.toString('ascii', 1, 4) === 'PNG') {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (ext === '.gif' && buf.length >= 10 && buf.toString('ascii', 0, 3) === 'GIF') {
+    return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+  }
+  if (ext === '.svg') {
+    const txt = buf.toString('utf8');
+    const vb = txt.match(/viewBox=["'][\d.\s-]+?([\d.]+)\s+([\d.]+)["']/i);
+    if (vb) return { width: Number(vb[1]), height: Number(vb[2]) };
+  }
+  return null;
+}
+
+// 1. 全量 JS/MJS 语法检查
+const codeFiles = [
+  'server.mjs', 'agent.mjs', 'mcp.mjs',
+  ...collectFiles(path.join(ROOT, 'lib'), ['.mjs', '.js']).map((p) => path.relative(ROOT, p)),
+  ...collectFiles(path.join(ROOT, 'public'), ['.js']).map((p) => path.relative(ROOT, p)),
+  ...collectFiles(path.join(ROOT, 'scripts'), ['.mjs']).map((p) => path.relative(ROOT, p)),
+].filter((p) => fs.existsSync(path.join(ROOT, p)));
+
+const syntaxErrors = [];
+for (const rel of codeFiles) {
+  try {
+    execFileSync(process.execPath, ['--check', path.join(ROOT, rel)], { stdio: 'pipe' });
+  } catch (e) {
+    syntaxErrors.push(`${rel}: ${e.stderr?.toString('utf8').trim() || e.message}`);
+  }
+}
+if (syntaxErrors.length === 0) ok('JS/MJS 语法检查', `${codeFiles.length} 个文件全部通过`);
+else fail('JS/MJS 语法检查', syntaxErrors.join('; '));
+
+// 2. 版本号与工具规格一致性
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const ver = pkg.version;
+const serverSrc = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+const mcpSrc = fs.readFileSync(path.join(ROOT, 'mcp.mjs'), 'utf8');
+const serverVer = serverSrc.match(/const VERSION = '([^']+)'/)?.[1];
+const mcpVer = mcpSrc.match(/serverInfo:\s*\{\s*name:\s*'agent-studio',\s*version:\s*'([^']+)'/)?.[1];
+
+if (serverVer === ver && mcpVer === ver) ok('版本号一致性', `package.json / server.mjs / mcp.mjs 均为 v${ver}`);
+else fail('版本号一致性', `package=${ver}, server=${serverVer}, mcp=${mcpVer}`);
+
+if (!mcpSrc.includes('5 个项目模板')) ok('MCP 工具描述未过期', '无旧版 5 模板文案');
+else fail('MCP 工具描述未过期', 'mcp.mjs 仍包含「5 个项目模板」');
+
+// 3. 个人本机路径与疑似凭据扫描
+const banWinPath = ['C:', 'Users', 'Administrator'].join('\\\\');
+const banPosixPath = ['C:', 'Users', 'Administrator'].join('/');
+const secretPatterns = [
+  { name: 'GitHub PAT', re: /\bgh[po]_[A-Za-z0-9]{20,}/ },
+  { name: 'OpenAI/Anthropic Key', re: /\bsk-[A-Za-z0-9_-]{20,}/ },
+  { name: 'Bearer Token', re: /Bearer\s+[A-Za-z0-9._-]{24,}/ },
+];
+const scanDirs = [
+  ...codeFiles,
+  'README.md', 'README.en.md', 'SPEC.md',
+  ...collectFiles(path.join(ROOT, 'skills'), ['.md']).map((p) => path.relative(ROOT, p)),
+].filter((rel) => fs.existsSync(path.join(ROOT, rel)));
+
+const leakHits = [];
+for (const rel of scanDirs) {
+  const txt = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  if (txt.includes(banWinPath) || txt.includes(banPosixPath)) leakHits.push(`${rel}: 包含本机个人绝对路径`);
+  for (const sp of secretPatterns) {
+    if (sp.re.test(txt)) leakHits.push(`${rel}: 疑似包含 ${sp.name}`);
+  }
+}
+if (leakHits.length === 0) ok('零硬编码个人路径与凭据泄漏', `扫描 ${scanDirs.length} 个交付文件`);
+else fail('零硬编码个人路径与凭据泄漏', leakHits.join('; '));
+
+// 4. README 链接存在性、版本号与图片排版（禁止横竖图混排 + 竖图需限宽）
+const readmeNames = ['README.md', 'README.en.md'].filter((n) => fs.existsSync(path.join(ROOT, n)));
+if (readmeNames.length === 0) fail('README 检查', '未找到 README.md');
+
+for (const name of readmeNames) {
+  const md = fs.readFileSync(path.join(ROOT, name), 'utf8');
+
+  // 版本徽章核对
+  const badgeVer = md.match(/Release-v([0-9]+\.[0-9]+\.[0-9]+)/)?.[1];
+  if (badgeVer === ver) ok(`${name} 版本徽章一致`, `v${ver}`);
+  else fail(`${name} 版本徽章一致`, `期望 v${ver}，实际=${badgeVer || '缺失'}`);
+
+  // 本地图片与本地相对链接存在性
+  const refs = new Set();
+  for (const m of md.matchAll(/<img[^>]+src="([^"]+)"/gi)) refs.add(m[1]);
+  for (const m of md.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)) refs.add(m[1]);
+  for (const m of md.matchAll(/\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
+    if (!/^(https?:|mailto:|#)/i.test(m[1])) refs.add(m[1]);
+  }
+  const missingRefs = [...refs].filter((r) => !/^(https?:|data:)/i.test(r) && !fs.existsSync(path.join(ROOT, r)));
+  if (missingRefs.length === 0) ok(`${name} 本地图片与文件链接有效`, `验证 ${refs.size} 处引用`);
+  else fail(`${name} 本地图片与文件链接有效`, `缺失: ${missingRefs.join(', ')}`);
+
+  // 同行横竖图混排与竖图限宽检查
+  const layoutIssues = [];
+  for (const trMatch of md.matchAll(/<tr>([\s\S]*?)<\/tr>/gi)) {
+    const tr = trMatch[1];
+    const imgs = [...tr.matchAll(/<img\s+([^>]+)>/gi)];
+    if (!imgs.length) continue;
+    const dirs = [];
+    for (const im of imgs) {
+      const attrs = im[1];
+      const src = attrs.match(/src="([^"]+)"/i)?.[1];
+      if (!src || /^https?:/i.test(src)) continue;
+      const full = path.join(ROOT, src);
+      if (!fs.existsSync(full)) continue;
+      const sz = readImageSize(full);
+      if (!sz) continue;
+      const orient = sz.width >= sz.height ? 'landscape' : 'portrait';
+      dirs.push(`${path.basename(src)}(${sz.width}x${sz.height},${orient})`);
+      if (orient === 'portrait' && !/\bwidth\s*=\s*"\d+"/i.test(attrs)) {
+        layoutIssues.push(`竖图 ${src} 缺少固定 width 属性`);
+      }
+    }
+    const hasL = dirs.some((d) => d.endsWith('landscape)'));
+    const hasP = dirs.some((d) => d.endsWith('portrait)'));
+    if (hasL && hasP) {
+      layoutIssues.push(`同一 <tr> 混排横图与竖图: ${dirs.join(' | ')}`);
+    }
+  }
+  if (layoutIssues.length === 0) ok(`${name} 图片矩阵排版规范`, '无横竖图混排，竖图已限宽');
+  else fail(`${name} 图片矩阵排版规范`, layoutIssues.join('; '));
+}
+
+console.log(`\nLint 完成: ${passed} 通过, ${failed} 失败`);
+process.exit(failed > 0 ? 1 : 0);

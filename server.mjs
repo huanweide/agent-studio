@@ -23,6 +23,86 @@ ensureDirs();
 const studio = loadStudio();
 const cache = new Map(); // pid -> { id, dir, project, state, events, evSeq }
 const liveNav = { seq: 0, projectId: null, roomId: null, itemId: null, docId: null, openViewUrl: null, message: '', at: null };
+
+// ---------------------------------------------------------------- 运行仪表与异常日志
+const METRICS_ERROR_LOG = path.join(DATA_DIR, 'metrics-errors.jsonl');
+const metrics = {
+  startedAt: nowIso(),
+  startedMs: Date.now(),
+  requests: { total: 0, byStatus: { '2xx': 0, '3xx': 0, '4xx': 0, '5xx': 0 }, byRoute: {} },
+  latenciesMs: [],
+  actions: { total: 0, human: 0, agent: 0, byAction: {} },
+  errors: [],
+};
+function normMetricRoute(pathname) {
+  return String(pathname || '/')
+    .replace(/^\/api\/projects\/[^/]+/, '/api/projects/:pid')
+    .replace(/^\/p\/[^/]+\/(assets|raw)\/.+$/, '/p/:pid/$1/:file')
+    .replace(/^\/view\/[^/]+\/[^/]+$/, '/view/:pid/:itemId');
+}
+function recordActionMetric(action, who) {
+  metrics.actions.total += 1;
+  if (who === 'human') metrics.actions.human += 1;
+  else metrics.actions.agent += 1;
+  metrics.actions.byAction[action] = (metrics.actions.byAction[action] || 0) + 1;
+}
+function recordRequestMetric(method, pathname, status, durationMs, errMsg) {
+  metrics.requests.total += 1;
+  const bucket = status >= 500 ? '5xx' : status >= 400 ? '4xx' : status >= 300 ? '3xx' : '2xx';
+  metrics.requests.byStatus[bucket] = (metrics.requests.byStatus[bucket] || 0) + 1;
+  const routeKey = `${method} ${normMetricRoute(pathname)}`;
+  metrics.requests.byRoute[routeKey] = (metrics.requests.byRoute[routeKey] || 0) + 1;
+  metrics.latenciesMs.push(Math.round(durationMs * 100) / 100);
+  if (metrics.latenciesMs.length > 500) metrics.latenciesMs.splice(0, metrics.latenciesMs.length - 500);
+  if (status >= 400 || durationMs >= 300) {
+    const entry = {
+      at: nowIso(), method, path: pathname, status,
+      durationMs: Math.round(durationMs * 100) / 100,
+      message: errMsg || (durationMs >= 300 ? 'slow_request' : `HTTP ${status}`),
+    };
+    if (status >= 400) {
+      metrics.errors.push(entry);
+      if (metrics.errors.length > 30) metrics.errors.splice(0, metrics.errors.length - 30);
+    }
+    try { fs.appendFileSync(METRICS_ERROR_LOG, JSON.stringify(entry) + '\n', 'utf8'); } catch { /* 忽略遥测落盘异常 */ }
+  }
+}
+function buildMetricsSnapshot() {
+  const sorted = [...metrics.latenciesMs].sort((a, b) => a - b);
+  const pickPct = (p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p))] : 0);
+  const sum = sorted.reduce((a, b) => a + b, 0);
+  const projects = listProjects();
+  const openMarks = projects.reduce((s, p) => s + (p.openMarks || 0), 0);
+  const topRoutes = Object.entries(metrics.requests.byRoute)
+    .sort((a, b) => b[1] - a[1]).slice(0, 8).map(([route, count]) => ({ route, count }));
+  const topActions = Object.entries(metrics.actions.byAction)
+    .sort((a, b) => b[1] - a[1]).slice(0, 10).map(([action, count]) => ({ action, count }));
+  return {
+    ok: true,
+    version: VERSION,
+    uptimeSec: Math.round((Date.now() - metrics.startedMs) / 1000),
+    startedAt: metrics.startedAt,
+    projects: projects.length,
+    openMarks,
+    requests: {
+      total: metrics.requests.total,
+      byStatus: metrics.requests.byStatus,
+      p50Ms: pickPct(0.5),
+      p95Ms: pickPct(0.95),
+      maxMs: sorted.length ? sorted[sorted.length - 1] : 0,
+      avgMs: sorted.length ? Math.round((sum / sorted.length) * 100) / 100 : 0,
+      topRoutes,
+    },
+    actions: {
+      total: metrics.actions.total,
+      human: metrics.actions.human,
+      agent: metrics.actions.agent,
+      topActions,
+    },
+    recentErrors: metrics.errors.slice(-15),
+    errorLogPath: 'studio-data/metrics-errors.jsonl',
+  };
+}
 const baseUrl = () => `http://${HOST}:${PORT}`;
 function makeLocation(pid, roomId, itemId, it) {
   const loc = {
@@ -999,7 +1079,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       fail(400, `未知动作：${action}`);
   }
 
-  // 收尾：版本 + 事件 + 落盘
+  // 收尾：版本 + 事件 + 遥测 + 落盘
+  recordActionMetric(action, who);
   if (!UI_ONLY.has(action)) pushEvent(ctx, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
   st.meta.rev += 1;
   st.meta.updatedAt = nowIso();
@@ -1553,8 +1634,15 @@ function readBody(req, limit = 16 * 1024 * 1024) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const startNs = process.hrtime.bigint();
   const u = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
-  const p = decodeURIComponent(u.pathname);
+  let p = u.pathname;
+  try { p = decodeURIComponent(u.pathname); } catch { /* ignore malformed encoding */ }
+  let lastErrMsg = null;
+  res.on('finish', () => {
+    const durMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+    if (p !== '/api/metrics') recordRequestMetric(req.method, p, res.statusCode, durMs, lastErrMsg);
+  });
   try {
     // ---- 静态 ----
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) return sendFile(res, path.join(PUBLIC_DIR, 'index.html'));
@@ -1591,6 +1679,9 @@ const server = http.createServer(async (req, res) => {
     // ---- API ----
     if (p === '/api/health' && req.method === 'GET') {
       return sendJson(res, 200, { ok: true, name: studio.name, version: VERSION, port: PORT, projects: studio.projects.length, dataDir: DATA_DIR });
+    }
+    if (p === '/api/metrics' && req.method === 'GET') {
+      return sendJson(res, 200, buildMetricsSnapshot());
     }
     if (p === '/api/studio' && req.method === 'GET') {
       return sendJson(res, 200, { studio: { name: studio.name, owner: studio.owner, version: VERSION }, projects: listProjects(), liveNav });
@@ -1732,8 +1823,9 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 404, { error: '接口不存在：' + req.method + ' ' + p });
   } catch (e) {
     const code = e instanceof HttpError ? e.status : 500;
+    lastErrMsg = e.message || String(e);
     if (code === 500) console.error('[server]', e);
-    return sendJson(res, code, { ok: false, error: e.message || String(e) });
+    return sendJson(res, code, { ok: false, error: lastErrMsg });
   }
 });
 

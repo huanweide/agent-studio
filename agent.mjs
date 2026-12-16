@@ -57,7 +57,10 @@ function printSummaryState(j, ref) {
     let s = '';
     if (r.kind === 'canvas') s = `${r.items.filter((i) => !i.deleted).length} 张卡 · ${r.marks.filter((m) => m.status === 'open').length} 待处理 / ${r.marks.filter((m) => m.status === 'old').length} 已处理 · ${r.edges.length} 连线 · 回收站 ${r.items.filter((i) => i.deleted).length}`;
     else if (r.kind === 'desk') s = `${r.docs.length} 篇文档：${r.docs.map((d) => `《${d.title}》[${d.status}]`).join(' ') || '（空）'}`;
-    else s = `流程 [${r.flow.status}] ${r.flow.stages.map((x) => `${x.name}(${x.status}${x.status === 'running' || x.status === 'paused' ? ' ' + x.progress + '%' : ''})`).join(' → ') || '（无阶段）'}`;
+    else {
+      const done = r.flow.stages.filter((x) => x.status === 'done').length;
+      s = `流程 [${r.flow.status}] ${done}/${r.flow.stages.length} · ${r.flow.stages.map((x) => `${x.status === 'done' ? '✓' : '○'}${x.name}`).join(' → ') || '（无阶段）'}`;
+    }
     console.log(`   ${r.id === st.ui.activeRoom ? '▶' : ' '} ${r.id}  ${r.kind.padEnd(6)} ${r.name}  —  ${s}`);
   }
   const open = [];
@@ -93,8 +96,10 @@ async function main() {
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
     console.log(`agent工作室 CLI · 服务 ${BASE}
 
-  projects                                列出项目
-  templates                               列出项目模板
+  doctor                                   环境、文件、服务健康与错误自检
+  metrics                                  运行仪表盘（QPS/延迟分位/人机动作数/最近错误）
+  projects                                 列出项目
+  templates                                列出项目模板（6 个）
   new "名称" --template=review [--desc=…]  新建项目（模板：canvas / review / desk / flow / studio / study）
   state <项目> [--json]                    项目摘要
   ui <项目> [--json]                       机器可读屏幕清单（活动工作区 / 相机 / 选中 / 可用控件）
@@ -110,6 +115,52 @@ async function main() {
   export <项目>                            打印 SPEC-OUT Markdown
 
   环境变量：STUDIO_URL（默认 ${BASE}） · STUDIO_AUTHOR（默认 ${AUTHOR}）`);
+    return;
+  }
+  if (cmd === 'doctor') {
+    const checks = [];
+    const major = Number(process.versions.node.split('.')[0]);
+    checks.push({ name: 'Node >= 18', ok: major >= 18, detail: process.version });
+    const reqFiles = ['server.mjs', 'mcp.mjs', 'agent.mjs', 'lib/capabilities.mjs', 'public/render-md.js', 'skills/agent-studio/SKILL.md'];
+    const missing = reqFiles.filter((f) => !fs.existsSync(new URL('./' + f, import.meta.url)));
+    checks.push({ name: '核心文件完整', ok: missing.length === 0, detail: missing.length ? '缺失: ' + missing.join(', ') : `${reqFiles.length} 个文件就绪` });
+    try {
+      const h = await getJson('/api/health');
+      checks.push({ name: 'HTTP 服务存活', ok: !!h.ok, detail: `v${h.version} @ ${BASE} (${h.projects} 项目)` });
+      const m = await getJson('/api/metrics');
+      checks.push({ name: '运行仪表与错误率', ok: (m.requests?.byStatus?.['5xx'] || 0) === 0, detail: `req=${m.requests?.total || 0}, 5xx=${m.requests?.byStatus?.['5xx'] || 0}, p95=${m.requests?.p95Ms ?? 0}ms` });
+      const st = await getJson('/api/studio');
+      const broken = (st.projects || []).filter((p) => p.error);
+      checks.push({ name: '项目存储健康', ok: broken.length === 0, detail: broken.length ? `${broken.length} 个损坏: ${broken.map((x) => x.id).join(',')}` : `${(st.projects || []).length} 个项目正常` });
+    } catch (e) {
+      checks.push({ name: 'HTTP 服务存活', ok: false, detail: `${BASE} 不可达：${e.message}` });
+    }
+    const allOk = checks.every((c) => c.ok);
+    if (flags.json) {
+      console.log(JSON.stringify({ ok: allOk, checks }, null, 2));
+      process.exitCode = allOk ? 0 : 1;
+      return;
+    }
+    console.log(`══ agent工作室 Doctor · ${BASE}`);
+    for (const c of checks) console.log(`  ${c.ok ? '✓' : '✗'} ${c.name.padEnd(16)} ${c.detail}`);
+    process.exitCode = allOk ? 0 : 1;
+    return;
+  }
+  if (cmd === 'metrics') {
+    const m = await getJson('/api/metrics');
+    if (flags.json) return console.log(JSON.stringify(m, null, 2));
+    console.log(`══ agent工作室 运行仪表 · v${m.version}  uptime=${m.uptimeSec}s`);
+    console.log(`   项目 ${m.projects} 个 · 未处理批注 ${m.openMarks} 条 · 启动于 ${m.startedAt}`);
+    console.log(`   请求总计 ${m.requests.total}  (2xx=${m.requests.byStatus['2xx']} 3xx=${m.requests.byStatus['3xx']} 4xx=${m.requests.byStatus['4xx']} 5xx=${m.requests.byStatus['5xx']})`);
+    console.log(`   延迟统计 p50=${m.requests.p50Ms}ms · p95=${m.requests.p95Ms}ms · max=${m.requests.maxMs}ms · avg=${m.requests.avgMs}ms`);
+    console.log(`   动作总线 total=${m.actions.total}  (human=${m.actions.human}, agent=${m.actions.agent})`);
+    if (m.actions.topActions?.length) console.log('   高频动作：' + m.actions.topActions.map((x) => `${x.action}(${x.count})`).join(' · '));
+    if (m.recentErrors?.length) {
+      console.log(`   最近错误 (${m.recentErrors.length}，详见 ${m.errorLogPath})：`);
+      for (const e of m.recentErrors.slice(-5)) console.log(`     [${e.status}] ${e.method} ${e.path} — ${e.message}`);
+    } else {
+      console.log('   最近错误：无');
+    }
     return;
   }
   if (cmd === 'projects') {
@@ -163,7 +214,7 @@ async function main() {
       let s = '';
       if (r.kind === 'canvas') s = `${r.items.length} 卡 · ${r.marks.filter((m) => m.status === 'open').length} 待处理 · zones: ${(r.zones || []).map((z) => z.name).join('/') || '无'}`;
       else if (r.kind === 'desk') s = `${r.docs.length} 篇：${r.docs.map((d) => d.title + '[' + d.status + ' ' + d.chars + '字]').join(' ')}`;
-      else s = `流程 ${r.flow.status}：${r.flow.stages.map((x) => `${x.name}[${x.status}${x.progress ? ' ' + x.progress + '%' : ''}]`).join(' → ')}`;
+      else s = `流程 ${r.flow.status}：${r.flow.stages.map((x) => `${x.status === 'done' ? '✓' : '○'}${x.name}`).join(' → ')}`;
       console.log(`  ${r.active ? '▶' : ' '} ${r.id} ${r.kind.padEnd(6)} ${r.name} — ${s}`);
     }
     console.log('当前可用控件：');

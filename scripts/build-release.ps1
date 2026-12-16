@@ -13,7 +13,7 @@ if (Test-Path $Dist) { Remove-Item $Dist -Recurse -Force }
 New-Item -ItemType Directory -Force $StageApp | Out-Null
 
 # 1. Copy clean runtime & docs files
-$RootFiles = @('server.mjs', 'agent.mjs', 'mcp.mjs', 'package.json', 'LICENSE', 'README.md', 'README.zh-CN.md', 'SPEC.md')
+$RootFiles = @('server.mjs', 'agent.mjs', 'mcp.mjs', 'package.json', 'LICENSE', 'README.md', 'README.en.md', 'SPEC.md')
 foreach ($f in $RootFiles) {
   $src = Join-Path $Root $f
   if (Test-Path $src) { Copy-Item $src (Join-Path $StageApp $f) -Force }
@@ -26,7 +26,7 @@ foreach ($d in @('lib', 'public', 'skills')) {
 
 $ScriptsDst = Join-Path $StageApp 'scripts'
 New-Item -ItemType Directory -Force $ScriptsDst | Out-Null
-foreach ($sf in @('art.mjs', 'seed-demo.mjs', 'verify.mjs')) {
+foreach ($sf in @('art.mjs', 'seed-demo.mjs', 'lint.mjs', 'verify.mjs')) {
   $src = Join-Path $Root "scripts\$sf"
   if (Test-Path $src) { Copy-Item $src (Join-Path $ScriptsDst $sf) -Force }
 }

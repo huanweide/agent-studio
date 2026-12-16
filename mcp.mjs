@@ -6,7 +6,7 @@ const AUTHOR = process.env.STUDIO_AUTHOR || 'MCP Agent';
 
 const TOOLS = [
   { name: 'studio_projects', description: '列出工作室里的全部项目（id、名称、模板、工作区数、未处理批注数）。', inputSchema: { type: 'object', properties: {} } },
-  { name: 'studio_templates', description: '列出 5 个项目模板和 3 种工作区类型（canvas / desk / flow）。', inputSchema: { type: 'object', properties: {} } },
+  { name: 'studio_templates', description: '列出 6 个项目模板和 3 种工作区类型（canvas / desk / flow）。', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_capabilities', description: '列出全部动作（action）及参数说明。做任何操作前先读它，或直接尝试 studio_invoke。', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_create_project', description: '新建项目。template: canvas（空白画布）/ review（评审板）/ desk（文档台）/ flow（流程台）/ studio（全功能含学习区）/ study（纯学习与教学）。', inputSchema: { type: 'object', properties: { name: { type: 'string' }, template: { type: 'string' }, description: { type: 'string' } }, required: ['name'] } },
   { name: 'studio_state', description: '读某个项目的完整状态（rooms / items / marks / docs / flow / roster / ui）。项目参数可写 id 或名称的一部分。', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },

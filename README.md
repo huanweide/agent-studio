@@ -1,95 +1,113 @@
 <div align="center">
 
-English | [简体中文](README.zh-CN.md)
+简体中文 | [English](README.en.md)
 
-# agent-studio (`agent工作室`)
+# agent工作室 (agent-studio)
 
-**An infinite canvas & MCP workspace shared by humans and AI agents — zero screenshots, zero dependencies, local-first.**
+**让人和 Agent 共用一块自由画布：零截图、零构建、直连操控。**
 
 [![Release](https://img.shields.io/badge/Release-v1.1.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0)
-[![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-second-quick-start)
-[![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-verified-capabilities--boundaries)
-[![MCP](https://img.shields.io/badge/MCP-11_Tools-2F6FEB?style=flat-square)](#-install-agent-skill--mcp)
+[![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-秒启动)
+[![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-可验证能力与边界)
+[![MCP](https://img.shields.io/badge/MCP-11_Tools-2F6FEB?style=flat-square)](#-安装-agent-skill-与-mcp)
 [![Skill](https://img.shields.io/badge/Skill-Ready-C2501F?style=flat-square)](skills/agent-studio/SKILL.md)
 [![License](https://img.shields.io/badge/License-MIT-6E6A5E?style=flat-square)](LICENSE)
 
 <br>
 
-![agent-studio walkthrough showing the free-mode canvas with labeled arrows and live UI previews, checklist flow board, and offline math/code study desk](docs/screenshots/hero-demo.gif)
+![agent工作室演示：自由画布带标拓扑连线与可交互风格卡、无百分比勾选流程台、离线数学公式与代码讲义、学习区 SVG 导图](docs/screenshots/hero-demo.gif)
 
-[Download Release](https://github.com/huanweide/agent-studio/releases/latest) · [Install Skill](#-install-agent-skill--mcp) · [Live Views](#-live-views) · [Quick Start](#-30-second-quick-start) · [Capabilities](#-verified-capabilities--boundaries) · [Architecture](#-architecture--data-flow)
+[下载 Release](https://github.com/huanweide/agent-studio/releases/latest) · [安装 Skill](#-安装-agent-skill-与-mcp) · [实机效果](#-实机效果) · [30 秒启动](#-30-秒启动) · [能力与边界](#-可验证能力与边界) · [工程校验与 CLI](#-工程校验与-cli)
 
 </div>
 
 ---
 
-Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` stores each project in a plain local directory and routes **both human clicks and agent MCP calls through the same `invoke()` bus** — humans review on the canvas while agents inspect `studio_ui` and `studio_feedback` without taking screenshots.
+它不是另一个聊天窗口。`agent-studio` 把每个项目存成本地明文目录，让**人的浏览器点击和 Agent 的 MCP / CLI 调用走同一条 `invoke()` 总线**——人直接在画布上比较、勾选、贴批注，Agent 读 `studio_ui` 和 `studio_feedback` 就能精准干活，不用截图也不靠复制粘贴传话。
 
-## Who Is This For
+## 按你的场景直接进
 
-| If you want to… | Start here | What happens |
+| 你是谁 / 想解决什么 | 先做什么 | 你会看到什么 |
 |---|---|---|
-| **Compare live UI prototypes side by side** | Create a `review` or `studio` project | Agents place sandboxed HTML previews on the canvas; you mark `✓ Keep` / `✕ Reject` and pin notes |
-| **Graph architecture & hand off across agents** | Add cards → `edge.add` → `canvas.arrange` | Server lays out DAG layers with labeled arrows, wraps zones, and compiles `studio_brief` |
-| **Learn while building (docs, math, mindmaps)** | Open the blue **Learn** section or `study` template | Offline Markdown, tables, copyable code, LaTeX math, and zoomable SVG mindmaps |
-| **Track agent progress without fake percentages** | Switch to the **Flow** checklist | Agents tick stages with `flow.check` (`✓ Done`); progress bar reflects `done / total` |
+| **想直观挑前端风格、别让 AI 瞎改工程** | 建 `review` 或 `studio` 项目 | Agent 在画布并排摆出可点击的沙箱 HTML 原型，你点 `✓ 保留` / `✕ 不行` 并写批注 |
+| **要做多 Agent 接手与架构梳理** | 建卡 → `edge.add` → `canvas.arrange` | 自动按拓扑分层排版、挂中文箭头标签、圈分区框，并一键导出 `studio_brief` |
+| **想顺便在项目里学习、看公式和思维导图** | 切到左侧蓝色「**学习区**」或 `study` 模板 | 完全离线渲染 Markdown 表格/代码块/公式 + 可缩放 SVG 导图 + 全屏独立查看页 |
+| **只想看 Agent 做到哪、不想估百分比** | 切到「**流程台**」 | Agent 自己调 `flow.check` 打勾（`✓`）推进的阶段清单，进度按完成项数真实展示 |
 
 ---
 
-## Live Views
+## 实机效果
 
 <table>
   <tr>
-    <td width="50%">
-      <img src="docs/screenshots/hero-canvas.png" alt="Free-mode canvas with labeled DAG arrows, semantic zones, sandboxed UI previews, and pulsing heart feedback badges" />
-      <p><b>Free-Mode Canvas</b>: Scroll directly to zoom, drag blank space to pan, double-click to drop a note. Agents connect cards with labeled arrows, auto-layout DAGs, and trigger pulsing <code>♥</code> badges on pending feedback.</p>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/hero-canvas.png" alt="自由模式主画布：带箭头中文标签连线、自动包裹分区、两套可交互 HTML 风格卡与脉冲红心批注" />
+      <p><b>自由模式画布（常开不切模式）</b>：滚轮直接缩放、左键拖空白平移、双击贴便签；<code>edge.add</code> 连带箭头中文标签，<code>canvas.arrange</code> 自动拓扑分层，有新结论时红心 <code>♥</code> 脉冲提示。</p>
     </td>
-    <td width="50%">
-      <img src="docs/screenshots/flow-checklist.png" alt="Agent-driven checklist flow view showing completed checkmarks without percentage guessing" />
-      <p><b>Agent Checklist Flow</b>: No invented percentages. Agents check off stages via <code>flow.check</code> while humans retain one-click override on any stage circle.</p>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/flow-checklist.png" alt="勾选式流程台：去掉百分比，Agent 自己调用 flow.check 打勾完成" />
+      <p><b>Agent 勾选流程清单</b>：不写伪百分比。Agent 每完成一步自己调用 <code>flow.check</code> 打勾（<code>✓</code>），你随时也能点击左侧圆圈修改状态。</p>
     </td>
   </tr>
   <tr>
-    <td width="50%">
-      <img src="docs/screenshots/learn-desk-math.png" alt="Offline study desk rendering Markdown tables, syntax-styled code blocks, and LaTeX formulas" />
-      <p><b>Offline Study Desk</b>: Zero external CDN calls. Renders Markdown tables, copyable code blocks, LaTeX equations, and sanitized inline SVGs; locking a doc returns <code>423</code> to agents.</p>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/learn-desk-math.png" alt="学习区讲义台：零外网离线渲染 Markdown 表格、可复制代码块与数学公式" />
+      <p><b>学习区讲义台（离线渲染）</b>：不依赖外网 CDN。支持 Markdown 表格、可复制代码块、LaTeX 公式与内嵌 SVG；文档锁定后拒绝 Agent 写入（<code>423</code>）。</p>
     </td>
-    <td width="50%">
-      <img src="docs/screenshots/narrow-sidebar.png" alt="Responsive 420x820 narrow IDE side-pane layout with collapsed drawer and zero horizontal overflow" />
-      <p><b>IDE Side-Pane Friendly (≤ 720px)</b>: Automatically collapses the sidebar into a drawer, hides the minimap, and keeps <code>scrollWidth &lt;= innerWidth</code> at <code>420×820</code>.</p>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/learn-mindmap.png" alt="学习区架构与 SVG 思维导图：支持卡片内缩放及独立全屏视图打开" />
+      <p><b>学习区架构与 SVG 导图</b>：Agent 用 <code>kind: "svg"</code> 贴入结构化架构图或解题导图，支持画布内直接缩放，或点右上角「全屏 ↗」打开独立缩放页。</p>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="250" align="center" valign="middle">
+      <img src="docs/screenshots/narrow-sidebar.png" width="220" alt="420x820 窄侧边栏适配：自动收起左栏改成抽屉、隐藏小地图、零横向溢出" />
+    </td>
+    <td valign="middle">
+      <h3>IDE 窄侧边栏适配（≤ 720px）</h3>
+      <p>放进 Antigravity / VS Code / Cursor 等 IDE 侧边栏浏览器时，自动切换为单栏紧凑模式：</p>
+      <ul>
+        <li><b>左侧导航自动收起成抽屉</b>：需要切项目或学习区时点击左上角按钮呼出</li>
+        <li><b>自动隐藏小地图并收紧顶栏</b>：把有限像素让给卡片预览、批注与连线</li>
+        <li><b>真机零横向溢出</b>：自动化实测 <code>420×820</code> 下 <code>scrollWidth &lt;= innerWidth</code></li>
+      </ul>
     </td>
   </tr>
 </table>
 
 ---
 
-## Verified Capabilities & Boundaries
+## 可验证能力与边界
 
-| Capability | Verified Spec | Notes |
+| 能力项 | 实测规格 | 说明 |
 |---|---|---|
-| **Runtime footprint** | `0` npm dependencies | Pure Node.js 18+ HTTP server + vanilla JS/CSS + offline Markdown/math renderer |
-| **Action bus** | `44` unified actions | Canvas (`note`/`image`/`preview`/`svg`), labeled edges, zones, DAG layout, docs, checklists |
-| **MCP & CLI** | `11` MCP tools · `15` CLI commands | Machine-readable `studio_ui`, structured `studio_feedback`, cross-agent `studio_brief` |
-| **Human guardrails** | `403` / `423` + CSP `sandbox` | Agents cannot resolve marks (`403`) or edit locked docs (`423`); previews run with `sandbox allow-scripts` |
-| **Built-in LLM weights** | ❌ Not included | Connects to your existing MCP/CLI agents (Antigravity, Claude Code, Codex, Cursor) |
-| **Cloud sync / multiplayer CRDT** | ❌ Not included | Single-user + multi-agent local-first storage under `studio-data/projects/<id>/` |
+| **运行时依赖** | `0` 个 npm 第三方包 | 纯 Node.js 18+ 原生 HTTP + 原生浏览器 JS/CSS（含离线公式与 Markdown 渲染器） |
+| **统一动作总线** | `44` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单 |
+| **MCP 与 CLI** | `11` 个 MCP 工具 · `17` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`，CLI 自带 `doctor` 与 `metrics` |
+| **权限与隔离** | `403` / `423` 硬门禁 + CSP 沙箱 | 关单（`mark.resolve`）与锁文档（`doc.setStatus`）仅人可点；`preview` 走 `sandbox allow-scripts` |
+| **运行遥测与 CI** | `/api/metrics` + GitHub Actions | 内存实时统计 p50/p95 延迟与人机动作比，4xx/慢请求落盘；PR 自动跑 `lint` + `verify:ci` |
+| **内置大模型权重** | ❌ 不内置 | 作为工作空间与协议底座，接入你现有的 Antigravity / Claude Code / Codex / Cursor 等 Agent |
+| **云端同步 / 多人协同** | ❌ 不支持 | 单人 + 多 Agent 本机优先，所有数据落盘在 `studio-data/projects/<id>/` |
 
-### How It Compares
+### 与常见形态的差异（克制对比）
 
-> Inspired by Figma/Miro's spatial canvas and Claude Artifacts' isolated previews, with local filesystem ownership and native MCP control added from day one.
+> 空间交互借鉴了 Figma / Miro 的无限画布与 Claude Artifacts 的沙箱预览，差异在于把控制权直接接到本机文件系统和 Agent MCP 协议。
 
-| Aspect | Chat + Artifacts | Generic Whiteboards | **agent-studio** |
+| 对比项 | 纯聊天框 + Artifacts | 通用白板（Figma / Miro） | **agent工作室** |
 |---|---|---|---|
-| **Side-by-side selection** | Buried in scrollback | Manual copying, no agent verdict | Built-in `kept`/`rejected` + pinned marks compiled into `studio_feedback` |
-| **Agent perception** | Re-reads long text history | Requires screenshots | Reads `studio_ui` JSON manifest + invokes exact button actions |
-| **Multi-agent handoff** | Re-summarize manually | Export static image | One-click `studio_brief` with Work outputs + Learn architecture & notes |
-| **Data ownership** | Cloud session | Proprietary cloud | Plain `project.json` / `state.json` / `events.jsonl` / `assets/` on disk |
+| **多方案并排挑 + 意见留痕** | 随聊天滚走，难横比 | 适合画图，但 LLM 读不懂 | 原生 `kept`/`rejected` + 锚点批注，直接编译成 `studio_feedback` |
+| **Agent 感知与操作** | 重读千行文字 | 依赖截图或复杂插件 | 读 `studio_ui` 控件清单，调 `studio_invoke` 直接建卡连线排版 |
+| **多 Agent 接手成本** | 人工重总结 | 导图转述 | 一键生成 `studio_brief`（含工作区产出 + 学习区架构导图与讲义） |
+| **数据归属** | 云端会话 | 第三方云端 | 本地明文 `project.json` / `state.json` / `events.jsonl` / `assets/` |
 
 ---
 
-## 30-Second Quick Start
+## 30 秒启动
 
-Requires **Node.js 18+** (no `npm install`):
+需要 **Node.js 18+**，无需 `npm install`：
 
 ```bash
 git clone https://github.com/huanweide/agent-studio.git
@@ -97,20 +115,20 @@ cd agent-studio
 node server.mjs
 ```
 
-Open **<http://127.0.0.1:8780/>** (optionally seed interactive demos with `node scripts/seed-demo.mjs`).
+浏览器打开 **<http://127.0.0.1:8780/>**（可选跑 `node scripts/seed-demo.mjs` 生成演示项目）。
 
-### Download Pre-packaged Release
+### 直接下载 Release 压缩包
 
-Prefer a standalone archive without `git`? Grab **`agent-studio-v1.1.0.zip`** or **`agent-studio-skill-v1.1.0.zip`** from [**Releases v1.1.0**](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0), unzip, and run `node server.mjs`.
+不想装 Git 也能用：前往 [**Releases v1.1.0**](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0) 下载 **`agent-studio-v1.1.0.zip`**（完整绿色可运行包）或 **`agent-studio-skill-v1.1.0.zip`**（独立 Skill 包），解压后运行 `node server.mjs`。
 
 ---
 
-## Install Agent Skill & MCP
+## 安装 Agent Skill 与 MCP
 
-Give your coding agent the full collaboration protocol ([`skills/agent-studio/SKILL.md`](skills/agent-studio/SKILL.md)):
+把完整协同规范（[`skills/agent-studio/SKILL.md`](skills/agent-studio/SKILL.md)）一键装进你的 Agent：
 
 ```bash
-# macOS / Linux (e.g. ~/.agents/skills or ~/.claude/skills)
+# macOS / Linux（~/.agents/skills 或 ~/.claude/skills）
 mkdir -p ~/.agents/skills/agent-studio && curl -fsSL https://raw.githubusercontent.com/huanweide/agent-studio/main/skills/agent-studio/SKILL.md -o ~/.agents/skills/agent-studio/SKILL.md
 ```
 
@@ -120,18 +138,16 @@ New-Item -ItemType Directory -Force "$HOME\.agents\skills\agent-studio" | Out-Nu
 Invoke-WebRequest "https://raw.githubusercontent.com/huanweide/agent-studio/main/skills/agent-studio/SKILL.md" -OutFile "$HOME\.agents\skills\agent-studio\SKILL.md"
 ```
 
-Or download **`agent-studio-skill-v1.1.0.zip`** directly from [GitHub Releases](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0).
+也可以在 [GitHub Releases](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0) 直接下载 **`agent-studio-skill-v1.1.0.zip`** 解压到任意 Agent 的 `skills/` 目录。
 
-### Connect via MCP
-
-Add to your MCP client config (e.g. `mcp_config.json`):
+### 接入 MCP 配置
 
 ```json
 {
   "mcpServers": {
     "agent-studio": {
       "command": "node",
-      "args": ["/absolute/path/to/agent-studio/mcp.mjs"],
+      "args": ["/你的绝对路径/agent-studio/mcp.mjs"],
       "env": { "STUDIO_URL": "http://127.0.0.1:8780" }
     }
   }
@@ -140,50 +156,59 @@ Add to your MCP client config (e.g. `mcp_config.json`):
 
 ---
 
-## Architecture & Data Flow
+## 架构与数据流
 
 ```text
-Human (Browser / Side-Pane) ── POST /action ──┐
-                                              ├──▶ server.mjs :: invoke() ──▶ studio-data/projects/<id>/
-Agent (MCP / CLI)           ── POST /agent  ──┘       │                         ├── project.json & state.json
-       ▲                                              │                         ├── events.jsonl (append-only)
-       └── GET /ui · /feedback · /brief ──────────────┘                         └── assets/ & exports/
-                                                      ▼
-                                            /p/:id/raw/*.html (CSP sandbox)
-                                            /view/:id/:itemId (standalone zoom view)
+人（浏览器 / 侧边栏）── POST /action ──┐
+                                       ├──▶ server.mjs :: invoke() ──▶ studio-data/projects/<id>/
+Agent（MCP / CLI）  ── POST /agent  ──┘       │                         ├── project.json & state.json
+       ▲                                      │                         ├── events.jsonl（只追加流水）
+       └── GET /ui · /feedback · /brief ──────┘                         └── assets/ & exports/
+                                              ▼
+                                     /p/:id/raw/*.html（CSP 沙箱隔离）
+                                     /view/:id/:itemId（全屏独立缩放页）
 ```
 
-Human clicks and agent tool calls converge on `invoke()` (`server.mjs`), updating disk state atomically while pushing live updates to the browser.
+人的点击与 Agent 的工具调用最终汇聚到 `invoke()`（`server.mjs`），原子落盘并实时同步到浏览器前端；HTTP 耗时、错误与人机动作比实时汇总至 `/api/metrics` 与 `studio-data/metrics-errors.jsonl`。
 
 <details>
-<summary>Expand: Repository layout &amp; all 11 MCP tools</summary>
+<summary>展开查看：仓库目录结构 &amp; 11 个 MCP 工具清单</summary>
 
 ```text
 agent-studio/
-├── server.mjs                  # HTTP server, invoke() action bus, DAG layout, feedback/brief/liveNav
-├── mcp.mjs                     # MCP stdio JSON-RPC server (11 tools)
-├── agent.mjs                   # CLI client (15 commands)
-├── lib/                        # store.mjs, templates.mjs (6 templates), capabilities.mjs (44 actions)
-├── public/                     # index.html, styles.css, render-md.js (offline MD/Math/SVG), app.js
-├── skills/agent-studio/        # Open-source Agent Skill (SKILL.md)
-└── scripts/                    # art.mjs, seed-demo.mjs, verify.mjs, build-release.ps1
+├── server.mjs                  # HTTP 服务、invoke() 动作总线、拓扑排版、/api/metrics 遥测
+├── mcp.mjs                     # MCP stdio JSON-RPC 服务（11 个工具）
+├── agent.mjs                   # CLI 客户端（17 条命令，含 doctor / metrics）
+├── lib/                        # store.mjs、templates.mjs（6 模板）、capabilities.mjs（44 动作）
+├── public/                     # index.html、styles.css、render-md.js（离线渲染）、app.js
+├── skills/agent-studio/        # 开源通用版 Agent Skill（SKILL.md）
+├── .agents/skills/verify-agent-studio/  # 项目专属回归验证 Skill
+├── .github/workflows/ci.yml    # GitHub Actions 自动化 lint + verify:ci 门禁
+└── scripts/                    # art.mjs、seed-demo.mjs、lint.mjs、verify.mjs、build-release.ps1
 ```
 
-**11 MCP tools**: `studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export`.
+**11 个 MCP 工具**：`studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export`。
 
 </details>
 
 ---
 
-## Verification, Roadmap & License
+## 工程校验与 CLI
 
-- **Run full regression suite** (protocol, `403`/`423` guards, CSP sandbox, MCP stdio, dual-viewport Edge Playwright): `npm run verify`
-- **Build clean release archives**: `npm run pack:release`
-- **Roadmap**: Optional SVG/PNG export button on canvas zones; keyboard quick-filter for pending `♥` marks; multi-theme toggle (`Warm Paper` / `Dark Workbench`).
-- **License**: [MIT](LICENSE)
+| 命令 | 作用 |
+|---|---|
+| `npm run lint` | 语法全检、版本号一致、无个人路径/凭据泄漏、README 链接及图床宽高比检查（禁横竖混排） |
+| `npm run check` | 本地与 CI 同款零依赖门禁：先跑 `lint`，再自动拉起隔离端口跑 `verify:ci` |
+| `npm run verify` | 完整双视口真机验收（含 `1440×900` 自由画布/公式/导图 + `420×820` 窄侧栏 Playwright 实测） |
+| `npm run doctor` | 一键体检：Node 版本、核心文件、HTTP 服务存活、5xx 错误率与项目存储健康 |
+| `npm run metrics` | 打印运行仪表盘：总请求、2xx/4xx/5xx、p50/p95/max 延迟、人机动作比与最近报错 |
+| `npm run pack:release` | 打包干净的发布包与独立 Skill 压缩包，并输出 `SHA256SUMS.txt` |
+
+- **后续路线图**：画布分区一键导出 SVG/PNG；未处理 `♥` 批注快捷键轮巡；「暖纸 / 暗夜」双主题一键切换。
+- **License**：[MIT](LICENSE)
 
 <div align="center">
 
-If `agent-studio` saves you from scrolling through endless AI chat logs, consider giving it a ⭐ **Star**!
+如果 `agent-studio` 帮你告别了漫无止境的聊天翻页，欢迎点一颗 ⭐ **Star** 支持一下！
 
 </div>
