@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent工作室</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231D1A15'/%3E%3Ccircle cx='8.5' cy='8.5' r='3' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3Ccircle cx='15.5' cy='15.5' r='3' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3Cpath d='M10.6 10.6l2.8 2.8' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="mode-canvas">
+
+<aside id="sidebar">
+  <div class="sb-head">
+    <span class="sb-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="8" r="3.6"/><circle cx="16" cy="16" r="3.6"/><path d="M10.6 10.6l2.8 2.8"/></svg>
+    </span>
+    <div class="sb-title"><b>agent工作室</b><span>项目 · 工作区 · 批注</span></div>
+    <button id="btn-collapse" class="ghost-ic" title="收起侧栏">‹</button>
+  </div>
+  <div class="sb-scroll">
+    <div class="lp-sec">
+      <div class="lp-h">项目 <button class="mini-btn" id="btn-new-project" title="新建项目">+ 新建</button></div>
+      <div id="project-list"></div>
+    </div>
+    <div class="lp-sec">
+      <div class="lp-h">工作区 <button class="mini-btn" id="btn-new-room" title="新建工作区">+ 新建</button></div>
+      <div id="room-list"></div>
+    </div>
+    <div id="room-panel"></div>
+  </div>
+  <div class="sb-foot">
+    <button class="lp-link" id="btn-export">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+      导出 SPEC-OUT
+    </button>
+    <button class="lp-link" id="btn-help">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 015 .9c0 1.6-2.5 2-2.5 3.6M12 17.2v.2"/></svg>
+      运行说明
+    </button>
+  </div>
+</aside>
+<button id="btn-open-panel" class="float" title="展开侧栏">›</button>
+
+<main id="main">
+  <header id="topbar">
+    <div class="tb-left float">
+      <b id="brand-name">工作室</b>
+      <span id="brand-stats"></span>
+      <button id="btn-add-note" class="ghost-ic" title="新建便签（N）">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+    <div class="tb-right">
+      <div id="agent-strip" class="float"></div>
+      <label class="float demo-switch" title="内置演示 Agent：对新的批注自动回复 + 加一张说明卡（不是真模型）">
+        <input type="checkbox" id="demo-toggle"><span class="sw"></span><span class="lb">演示</span>
+      </label>
+    </div>
+  </header>
+
+  <div id="stage">
+    <div id="world">
+      <div id="zones"></div>
+      <svg id="edges" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div id="items"></div>
+    </div>
+  </div>
+
+  <section id="view-desk" class="taskview"></section>
+  <section id="view-flow" class="taskview"></section>
+
+  <nav id="toolbar" class="float" aria-label="工具">
+    <button data-tool="select" class="tb active" title="选择 (V)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3l12 6.5-5.2 1.8L10.5 17z"/></svg></button>
+    <button data-tool="hand" class="tb" title="抓手 · 平移 (H / 空格拖)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V6.2a1.4 1.4 0 012.8 0V11M10.8 11V4.6a1.4 1.4 0 012.8 0V11M13.6 11V5.6a1.4 1.4 0 012.8 0V12M16.4 12V8.4a1.4 1.4 0 012.8 0v5.6c0 3.6-2.9 6.5-6.5 6.5h-1.3c-1.9 0-3.4-.9-4.5-2.4l-2.7-3.7c-.6-.9.5-2 1.4-1.3l1.9 1.5"/></svg></button>
+    <span class="tb-sep"></span>
+    <button data-tool="pin" class="tb" title="批注：点一张卡留意见 (C)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 10-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.3"/></svg></button>
+    <button data-tool="note" class="tb" title="便签：在画布空白处贴一张批注 (N)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M5 4h14v10l-5 5H5z"/><path d="M14 19v-5h5"/></svg></button>
+    <button data-tool="arrow" class="tb" title="连线：点两张卡 (A)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M11 5h8v8"/></svg></button>
+    <button data-tool="image" class="tb" title="上传图片 (U)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.4"/><path d="M4 16.5l4.5-4 3.5 3.2 2.6-2.5L20 17"/></svg></button>
+  </nav>
+
+  <div id="minimap-wrap" class="float"><canvas id="minimap" width="168" height="112"></canvas></div>
+  <div id="zoombar" class="float">
+    <button id="zoom-out" title="缩小 (−)">−</button>
+    <span id="zoom-label">100%</span>
+    <button id="zoom-in" title="放大 (+)">+</button>
+    <span class="zb-sep"></span>
+    <button id="zoom-fit" title="适应全板 (0)">适应</button>
+  </div>
+</main>
+
+<div id="popover" class="float hidden"></div>
+<div id="composer" class="float hidden"></div>
+<div id="agent-pop" class="float hidden"></div>
+<div id="drawer" class="float hidden"></div>
+<div id="modal" class="overlay hidden"><div class="dialog float"><button id="modal-x" class="ghost-ic dialog-x" title="关闭">×</button><div id="modal-body"></div></div></div>
+<div id="lightbox" class="overlay hidden"><img id="lb-img" alt=""><div id="lb-cap"></div></div>
+<div id="toast" class="hidden"></div>
+<div id="marquee" class="hidden"></div>
+<input type="file" id="file-input" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden>
+<script src="/app.js"></script>
+</body>
+</html>

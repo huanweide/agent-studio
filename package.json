@@ -1,0 +1,14 @@
+{
+  "name": "agent-studio",
+  "version": "1.0.0",
+  "description": "agent工作室 — 人和 LLM 共用的项目工作空间：侧边栏导航 + 画布/文档台/流程台 + 统一动作总线 + CLI/MCP",
+  "private": false,
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.mjs",
+    "demo": "node scripts/seed-demo.mjs",
+    "cli": "node agent.mjs",
+    "mcp": "node mcp.mjs"
+  }
+}
