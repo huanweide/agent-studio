@@ -107,6 +107,7 @@ async function testProtocolAndSecurity() {
   });
   assert.equal(created.status, 201);
   assert.equal(created.data.project.demo, false, '新建项目应默认关闭 demo 状态机');
+  assert.equal(created.data.state.roster.length, 0, '新建项目不应塞入默认假占位工位');
   const pid = created.data.project.id;
   const workCanvas = created.data.state.rooms.find((r) => r.kind === 'canvas' && (r.section || 'work') === 'work');
   const workDesk = created.data.state.rooms.find((r) => r.kind === 'desk' && (r.section || 'work') === 'work');
@@ -197,6 +198,11 @@ async function testProtocolAndSecurity() {
     const br = await req('GET', `/api/projects/${pid}/brief`);
     assert.equal(br.status, 200);
     assert.ok(br.text.includes('工作区产出') && br.text.includes('学习区与架构说明') && br.text.includes('按钮改成圆角'));
+
+    const stAfter = await req('GET', `/api/projects/${pid}/state`);
+    assert.equal(stAfter.status, 200);
+    const autoAgent = (stAfter.data.state.roster || []).find((a) => /agent/i.test(a.name));
+    assert.ok(autoAgent && autoAgent.glyph && autoAgent.doing, '真实 Agent 执行写动作后应自动登记到 roster');
 
     // 运行仪表 /api/metrics 验证
     const met = await req('GET', '/api/metrics');
@@ -306,6 +312,14 @@ async function testBrowser() {
   const tAfter = await page.locator('#world').evaluate((el) => el.style.transform);
   assert.notEqual(tBefore, tAfter, '左键拖空白应平移画布');
 
+  // 正式项目无演示开关、无假「工」占位，仅显示真实协作者（如 AG）
+  assert.equal(await page.locator('#demo-toggle').count(), 0, '正式顶栏不应出现演示开关');
+  const glyphs = await page.locator('#agent-strip .avatar').allTextContents();
+  assert.ok(glyphs.includes('AG') && !glyphs.includes('工'), `顶栏协作者应含 AG 且不含假占位工: ${glyphs.join(',')}`);
+  await page.locator('#agent-strip .avatar').first().click();
+  await page.waitForSelector('#agent-pop:not(.hidden)');
+  await page.locator('[data-agent-close]').click();
+
   // 适应全板并验证红心批注 + 无内部聊天框
   await page.click('#zoom-fit');
   await page.waitForTimeout(350);
@@ -356,9 +370,14 @@ async function testBrowser() {
   await page.waitForSelector('.card.preview[data-id]');
   await page.click('#zoom-fit');
 
-  // 打开交互式教学项目（study 模板），检查独立 /view/ 页
+  // 打开交互式教学项目（study 模板），检查独立 /view/ 页及空 Agent 在场状态
   await page.locator('[data-project]').filter({ hasText: '交互式教学与思维导图' }).click();
+  await page.waitForFunction(() => document.getElementById('brand-name')?.textContent?.includes('交互式教学与思维导图'));
   await page.waitForSelector('.card.svg[data-id]');
+  await page.waitForSelector('#agent-strip .agent-empty');
+  await page.locator('#agent-strip .agent-empty').click();
+  await page.waitForSelector('#agent-pop:not(.hidden)');
+  await page.locator('[data-agent-close]').click();
   const svgId = await page.locator('.card.svg[data-id]').first().getAttribute('data-id');
   const pidStudy = await page.evaluate(() => (location.hash.match(/p=([^&]+)/) || [])[1]);
   const vp2 = await ctx.newPage();

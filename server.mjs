@@ -207,6 +207,45 @@ const itemName = (it) => String(it.title || it.caption || (it.text || '').slice(
 const roomById = (st, id) => st.rooms.find((r) => r.id === id);
 const activeRoomOf = (st) => roomById(st, st.ui.activeRoom) || st.rooms[0];
 
+const AGENT_COLORS = ['#5B4BD6', '#1D9E75', '#2F6FEB', '#C2501F', '#D6336C', '#0F766E', '#7C3AED'];
+function autoGlyph(name) {
+  const s = String(name || '').trim();
+  if (!s) return 'A';
+  if (/antigravity/i.test(s)) return 'AG';
+  const asciiWords = s.match(/[A-Za-z0-9]+/g);
+  if (asciiWords && /^[\x00-\x7F\s._-]+$/.test(s)) {
+    if (asciiWords.length >= 2) return (asciiWords[0][0] + asciiWords[1][0]).toUpperCase();
+    const caps = s.replace(/[^A-Z]/g, '');
+    if (caps.length >= 2) return caps.slice(0, 2);
+    return asciiWords[0].slice(0, 2).toUpperCase();
+  }
+  const cjk = s.replace(/\s+/g, '');
+  return cjk.length <= 2 ? cjk : cjk[0];
+}
+function autoAgentColor(name) {
+  let h = 0;
+  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return AGENT_COLORS[h % AGENT_COLORS.length];
+}
+function touchRoster(st, actor, action, evText, evRef, evRoom) {
+  const name = String(actor?.name || '').trim();
+  if (!name || name === '演示 Agent') return;
+  if (!Array.isArray(st.roster)) st.roster = [];
+  let a = st.roster.find((x) => (x.name || '').toLowerCase() === name.toLowerCase());
+  if (!a) {
+    a = {
+      id: shortId('a'), name: name.slice(0, 24), role: '协作 Agent',
+      glyph: autoGlyph(name), color: autoAgentColor(name),
+      status: 'idle', doing: '', roomId: null, itemId: null, progress: 0,
+    };
+    st.roster.push(a);
+  }
+  a.doing = String(evText || action).slice(0, 120);
+  a.lastAt = nowIso();
+  if (evRoom && evRoom.id) a.roomId = evRoom.id;
+  if (evRef && findCanvasItem(st, evRef)) a.itemId = evRef;
+}
+
 function pickRoom(ctx, args, kind) {
   const st = ctx.state;
   if (args && args.roomId) {
@@ -1079,8 +1118,11 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       fail(400, `未知动作：${action}`);
   }
 
-  // 收尾：版本 + 事件 + 遥测 + 落盘
+  // 收尾：版本 + 事件 + 协作者在场登记 + 遥测 + 落盘
   recordActionMetric(action, who);
+  if (who === 'agent' && !UI_ONLY.has(action) && action !== 'agent.update') {
+    touchRoster(st, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
+  }
   if (!UI_ONLY.has(action)) pushEvent(ctx, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
   st.meta.rev += 1;
   st.meta.updatedAt = nowIso();

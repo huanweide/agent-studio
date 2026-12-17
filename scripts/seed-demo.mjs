@@ -11,7 +11,7 @@ async function req(method, path, body) {
   return j;
 }
 const human = (pid, action, args = {}) => req('POST', `/api/projects/${pid}/action`, { action, args });
-const agent = (pid, action, args = {}, author = '小工') => req('POST', `/api/projects/${pid}/agent`, { action, args, author });
+const agent = (pid, action, args = {}, author = '小设') => req('POST', `/api/projects/${pid}/agent`, { action, args, author });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function create(name, template, description) {
@@ -50,7 +50,6 @@ async function seedWeb() {
   // 未处理批注（新）
   const m2 = await human(pid, 'mark.create', { roomId: canvas.id, itemId: ids[1], text: '选 2 号，标题再大一点；按钮不要红色' });
   await agent(pid, 'mark.reply', { markId: m2.result.mark.id, text: '收到：标题放大一档，主按钮改深灰。20 分钟后给第 2 版。' }, '小设');
-  await human(pid, 'project.demo', { on: true });
   console.log('✓ 官网着陆页改版', pid);
 }
 
@@ -72,7 +71,6 @@ async function seedRobot() {
   await human(pid, 'item.review', { id: ids[0], verdict: 'kept' });
   const m = await human(pid, 'mark.create', { roomId: canvas.id, itemId: ids[2], text: 'C 太拟人，别让它像宠物；A 和 B 再各出一版细节' });
   await agent(pid, 'mark.reply', { markId: m.result.mark.id, text: '明白：去掉头灯拟人特征；A2 / B2 明早放待审区。' }, '阿机');
-  await human(pid, 'project.demo', { on: true });
   console.log('✓ 机器人外观设计', pid);
 }
 
@@ -194,20 +192,20 @@ async function seedNovel() {
   // 流程台
   const stages = flowRoom.flow.stages;
   const names = ['定前端风格', '第 25 章初稿', '通读修语感', '入库发布'];
-  for (let i = 0; i < stages.length; i++) await agent(pid, 'flow.update', { roomId: flowRoom.id, stageId: stages[i].id, name: names[i], note: ['3 版可动原型挑 1', '正文 2200 字左右', '去掉解释性句子', '锁定进正文库'][i] }, '小工');
+  for (let i = 0; i < stages.length; i++) await agent(pid, 'flow.update', { roomId: flowRoom.id, stageId: stages[i].id, name: names[i], note: ['3 版可动原型挑 1', '正文 2200 字左右', '去掉解释性句子', '锁定进正文库'][i] }, '小设');
   await human(pid, 'flow.start', { roomId: flowRoom.id });
   await agent(pid, 'flow.setProgress', { roomId: flowRoom.id, percent: 100 }, '小设');
-  await agent(pid, 'flow.setProgress', { roomId: flowRoom.id, percent: 45 }, '小工');
+  await agent(pid, 'flow.setProgress', { roomId: flowRoom.id, percent: 45 }, '小写');
 
   // 学习区：SVG 架构导图 + 讲义
   await agent(pid, 'item.add', {
     roomId: learnCanvas.id, kind: 'svg', x: 60, y: 200, w: 720, h: 360,
-    title: '多 Agent 协作与反馈闭环架构图', summary: '解释工作区产出如何通过 feedback/brief 交接给下一个 Agent', svg: NOVEL_ARCH_SVG, ai: true, author: '小工',
-  }, '小工');
+    title: '多 Agent 协作与反馈闭环架构图', summary: '解释工作区产出如何通过 feedback/brief 交接给下一个 Agent', svg: NOVEL_ARCH_SVG, ai: true, author: '小设',
+  }, '小设');
   await agent(pid, 'doc.create', {
     roomId: learnDesk.id, title: '如何给未知前端挑选风格（附阅读排版公式）',
     text: '## 1. 为什么先看可动原型再定代码\n\n让 Agent 直接改真实工程，常常因为「你心里想要的感觉」和「它以为的极简」对不上而反复返工。先在工作区画布并排摆出 **3 个可点击的沙箱原型**，点 ✓ 保留 / ✕ 不行 + 批注，Agent 读 `studio_feedback` 就能一次改准。\n\n## 2. 小说阅读页的最佳行宽公式\n\n中文长文阅读的舒适每行字数满足：\n\n$$L_{opt} = \\frac{W_{content}}{S_{font}} \\in [32, 42]$$\n\n| 参数 | 建议值 | 作用 |\n|---|---|---|\n| 字号 | `17px - 19px` | 减轻长篇视觉疲劳 |\n| 行高 | `1.85` | 给上下行留出呼吸空间 |\n| 最大容器宽 | `680px` | 控制视线扫视跨度 |\n\n```js\n// 读结构化反馈包的 MCP 调用示例\nstudio_feedback({ project: "尊途 · AI小说工作台" });\n```',
-  }, '小工');
+  }, '小写');
 
   await human(pid, 'room.open', { roomId: workCanvas.id });
   await human(pid, 'project.demo', { on: false });

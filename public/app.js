@@ -27,7 +27,7 @@
 
   const els = {};
   ['sidebar', 'sb-backdrop', 'btn-collapse', 'btn-open-panel', 'main', 'stage', 'world', 'zones', 'edges', 'items', 'brand-name', 'brand-stats', 'btn-add-note',
-    'agent-strip', 'demo-toggle', 'project-list', 'room-list-work', 'room-list-learn', 'room-panel', 'btn-new-project', 'btn-new-work-room', 'btn-new-learn-room', 'btn-brief', 'btn-export', 'btn-help',
+    'agent-strip', 'project-list', 'room-list-work', 'room-list-learn', 'room-panel', 'btn-new-project', 'btn-new-work-room', 'btn-new-learn-room', 'btn-brief', 'btn-export', 'btn-help',
     'toolbar', 'minimap', 'zoom-label', 'zoom-in', 'zoom-out', 'zoom-one', 'zoom-fit', 'nav-banner', 'popover', 'composer', 'agent-pop', 'drawer', 'modal', 'modal-body',
     'modal-x', 'lightbox', 'lb-img', 'lb-cap', 'toast', 'marquee', 'file-input', 'view-desk', 'view-flow'].forEach((id) => {
     els[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
@@ -182,6 +182,7 @@
     const r = activeRoom();
     document.body.className = `mode-${r.kind}` + (panelOpen ? '' : ' panel-closed');
     renderSidebar();
+    renderAgentStrip();
     const focus = captureInput();
     if (r.kind === 'canvas') renderCanvas(r);
     else if (r.kind === 'desk') renderDesk(r);
@@ -194,6 +195,7 @@
     els.brandName.textContent = 'agent工作室';
     els.brandStats.textContent = '还没有项目';
     renderSidebar();
+    els.agentStrip.innerHTML = '';
     els.viewDesk.innerHTML = `<div class="tv-head"><h1>agent工作室</h1><span class="meta">项目工作空间</span></div>
       <div class="nv-page" style="max-width:720px;margin:0 auto;text-align:center;padding-top:48px">
         <h1 style="font-size:20px">还没有项目</h1>
@@ -299,6 +301,19 @@
     camReady = true; applyCam(); scheduleUiSet({ cam });
   }
 
+  function renderAgentStrip() {
+    if (!S || !els.agentStrip) return;
+    const list = S.roster || [];
+    if (!list.length) {
+      els.agentStrip.innerHTML = '<button class="agent-empty" data-agent-empty="1" title="点击查看如何让 MCP / CLI Agent 接入本项目"><span class="ae-dot"></span><span>等待 Agent 接入</span></button>';
+      return;
+    }
+    els.agentStrip.innerHTML = list.map((a) => {
+      const tip = `${a.name} · ${a.role || '协作 Agent'}${a.status === 'working' ? ' · 工作中' : ' · 已接入'}${a.doing ? '：' + a.doing : ''}`;
+      return `<button class="avatar${a.status === 'working' ? ' working' : ''}" data-agent="${esc(a.id)}" style="background:${esc(a.color || '#5B4BD6')}" title="${esc(tip)}">${esc(a.glyph || a.name.slice(0, 1))}</button>`;
+    }).join('');
+  }
+
   function renderCanvas(r) {
     if (!camReady) { cam = { x: 0, y: 0, z: 1 }; fitViewLocal(); } else applyCam();
     for (const id of [...sel]) { const it = itemById(id); if (!it || it.deleted) sel.delete(id); }
@@ -306,8 +321,6 @@
     const open = r.marks.filter((m) => m.status === 'open'), old = r.marks.filter((m) => m.status === 'old');
     els.brandName.textContent = PJ.name;
     els.brandStats.textContent = `${live.length} 张卡 · ${open.length} 待处理批注 · ${old.length} 已处理`;
-    els.demoToggle.checked = !!PJ.demo;
-    els.agentStrip.innerHTML = S.roster.map((a) => `<button class="avatar${a.status === 'working' ? ' working' : ''}" data-agent="${esc(a.id)}" style="background:${esc(a.color || '#7C5CFC')}" title="${esc(a.name)} · ${esc(a.role || '工位')}${a.status === 'working' ? ' · 工作中：' + esc(a.doing || '') : ' · 待命中'}">${esc(a.glyph || a.name.slice(0, 1))}</button>`).join('');
     els.zones.innerHTML = (r.zones || []).map((z) => `<div class="zone" style="left:${z.x}px;top:${z.y}px;width:${z.w}px;height:${z.h}px"><span class="zone-label" data-zone="${esc(z.id)}">${esc(z.name)}</span></div>`).join('');
     renderItems(r);
     renderEdges(r);
@@ -620,20 +633,41 @@
       else await act('mark.create', { text, x: Math.round(c.world.x - 8), y: Math.round(c.world.y - 10) });
       hideComposer();
       await act('tool.set', { tool: 'select' });
-      const demo = PJ && PJ.demo;
-      toast(demo ? '已贴上，演示 Agent 马上接单' : '已贴上');
+      toast('已贴上');
     } finally { busy = false; }
   }
 
-  // ---------------------------------------------------------------- 工位 / 回收站 / 灯箱
+  // ---------------------------------------------------------------- 协作者在场栏 / 回收站 / 灯箱
+  function relTime(iso) {
+    if (!iso) return '';
+    const sec = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+    if (sec < 60) return '刚刚活跃';
+    if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
+    if (sec < 86400) return `${Math.floor(sec / 3600)} 小时前`;
+    return `${Math.floor(sec / 86400)} 天前`;
+  }
   function renderAgentPop() {
+    if (agentPopId === '__empty__') {
+      els.agentPop.innerHTML = `<div class="ap-top"><span class="ap-av" style="background:#8B867A">A</span><div><div class="ap-name">协作者在场状态栏</div><div class="ap-role">当前项目尚未接入 Agent</div></div><span class="ap-st">待接入</span></div>`
+        + `<div class="ap-doing">正式项目不放假头像。任意真实 Agent 通过 MCP（<code>studio_invoke</code>）或 CLI 操作本项目后，会自动出现在这里，并实时显示它正在改哪个区或哪张卡。</div>`
+        + `<div style="display:flex;gap:6px;margin-top:10px;align-items:center"><button class="btn primary" data-copy-pid="${esc(PJ.id)}">复制项目 ID (${esc(PJ.id)})</button><button class="btn ghost" data-agent-close="1">关闭</button></div>`
+        + `<div class="ap-note">示例：<code>node agent.mjs ui ${esc(PJ.id)}</code> 或直接让 Antigravity 调 <code>studio_invoke</code>。</div>`;
+      els.agentPop.classList.remove('hidden');
+      return;
+    }
     const a = S.roster.find((x) => x.id === agentPopId) || S.roster[0];
     if (!a) { closeAgentPop(); return; }
-    els.agentPop.innerHTML = `<div class="ap-top"><span class="ap-av" style="background:${esc(a.color || '#7C5CFC')}">${esc(a.glyph || '工')}</span><div><div class="ap-name">${esc(a.name)}</div><div class="ap-role">${esc(a.role || '工位')}</div></div><span class="ap-st ${a.status === 'working' ? 'working' : ''}">${a.status === 'working' ? '工作中' : '待命中'}</span></div>`
-      + `<div class="ap-doing">${a.doing ? esc(a.doing) : '现在没有在做的事。'}</div>`
-      + (a.progress ? `<div class="ap-bar"><i style="width:${clamp(a.progress, 0, 100)}%"></i></div>` : '')
-      + `<div style="display:flex;gap:6px;margin-top:10px">${a.itemId && itemById(a.itemId) ? `<button class="btn" data-focus-item="${esc(a.itemId)}">定位到它在看的卡</button>` : ''}<button class="btn ghost" data-agent-close="1">关闭</button></div>`
-      + `<div class="ap-note">工位状态由 Agent 调 <code>agent.update</code> 上报（status / doing / itemId）；人点开只是查看。</div>`;
+    const actRm = activeRoom();
+    const targetRoom = a.roomId && S.rooms.find((x) => x.id === a.roomId);
+    const hasItem = a.itemId && itemById(a.itemId);
+    const rt = relTime(a.lastAt);
+    els.agentPop.innerHTML = `<div class="ap-top"><span class="ap-av" style="background:${esc(a.color || '#5B4BD6')}">${esc(a.glyph || a.name.slice(0, 1))}</span><div><div class="ap-name">${esc(a.name)}</div><div class="ap-role">${esc(a.role || '协作 Agent')}${rt ? ' · ' + rt : ''}</div></div><span class="ap-st ${a.status === 'working' ? 'working' : ''}">${a.status === 'working' ? '工作中' : '已接入'}</span></div>`
+      + `<div class="ap-doing">${a.doing ? esc(a.doing) : '已接入本项目，等待下一步操作。'}</div>`
+      + `<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">`
+      + (hasItem ? `<button class="btn primary" data-focus-item="${esc(a.itemId)}">定位到操作的卡片</button>` : '')
+      + (targetRoom && (!actRm || targetRoom.id !== actRm.id) ? `<button class="btn" data-goto-room="${esc(targetRoom.id)}">切到「${esc(targetRoom.name)}」</button>` : '')
+      + `<button class="btn ghost" data-agent-close="1">关闭</button></div>`
+      + `<div class="ap-note">由真实 MCP / CLI Agent 自动登记，或经 <code>agent.update</code> 上报实时在岗状态。</div>`;
     els.agentPop.classList.remove('hidden');
   }
   function closeAgentPop() { agentPopId = null; els.agentPop.classList.add('hidden'); }
@@ -950,21 +984,21 @@
       <pre>node agent.mjs caps                      # 全部动作 + 参数（或 GET /api/capabilities）
 node agent.mjs ui &lt;项目&gt;                  # 当前屏幕：活动工作区、相机、选中、每区摘要、可用控件（或 GET /api/projects/:id/ui）
 node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=...   # 以 Agent 身份调动作</pre>
-      <p>MCP：<code>mcp.mjs</code>（stdio）暴露 <code>studio_projects / studio_templates / studio_capabilities / studio_state / studio_ui / studio_invoke / studio_create_project / studio_export</code> 8 个工具。</p>
+      <p>MCP：<code>mcp.mjs</code>（stdio）暴露 <code>studio_projects / studio_templates / studio_capabilities / studio_create_project / studio_state / studio_ui / studio_invoke / studio_feedback / studio_brief / studio_open / studio_export</code> 11 个工具。</p>
       <h3>数据存在哪</h3>
       <pre>studio-data/
   studio.json                      全局：名称、拥有者、项目 id 列表
   projects/&lt;pid&gt;/
-    project.json                   项目元数据（名称 / 模板 / 简介 / 颜色 / 演示开关）
+    project.json                   项目元数据（名称 / 模板 / 简介 / 颜色）
     state.json                     项目内容与 UI 状态（唯一内容真相）
     events.jsonl                   只追加的事件流水
-    assets/                        上传 / 写入的图片
+    assets/                        上传 / 写入的 HTML、SVG 与图片
     exports/                       导出的 SPEC-OUT-*.md
   trash/                           被删项目的整目录备份</pre>
       <p>写入是原子写（临时文件 + rename）。要备份，直接复制 <code>studio-data/</code>。</p>
       <h3>边界</h3>
       <ul>
-        <li>没有内置大模型、没有生图；「演示 Agent」只会在新批注后自动回复 + 加一张说明卡。</li>
+        <li>没有内置大模型、没有生图；右上角「协作者在场栏」展示实际通过 MCP / CLI 接入本项目的 Agent（如 <code>AG</code>）。</li>
         <li>流程不会自动推进；文档只支持段落级写入（没有富文本 / 行内编辑）。</li>
         <li>单机单人 + Agent：<code>state.ui</code> 是单例，无多人光标、无 CRDT、无全局撤销。</li>
       </ul>`);
@@ -1196,11 +1230,6 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     els.modalX.addEventListener('click', closeModal);
     els.modal.addEventListener('pointerdown', (e) => { if (e.target === els.modal) closeModal(); });
     els.lightbox.addEventListener('click', closeLightbox);
-    els.demoToggle.addEventListener('change', async () => {
-      const on = els.demoToggle.checked;
-      const j = await act('project.demo', { on });
-      if (j) toast(on ? '演示 Agent 已开启：新批注会自动回复 + 加说明卡' : '演示 Agent 已关闭：批注留给真实 LLM（HTTP / CLI / MCP）');
-    });
     els.btnAddNote.addEventListener('click', () => {
       const r = activeRoom(); if (!r || r.kind !== 'canvas') return;
       const st = stageRect(); const w = screenToWorld(st.left + st.width / 2, st.top + st.height / 2);
@@ -1318,6 +1347,9 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       const rs = t.closest('[data-restore]'); if (rs) { act('item.restore', { id: rs.dataset.restore }); return; }
       const stg = t.closest('[data-stage-scroll]'); if (stg) { scrollToStage(stg.dataset.stageScroll); return; }
       const ag = t.closest('[data-agent]'); if (ag) { agentPopId = ag.dataset.agent; renderAgentPop(); return; }
+      const age = t.closest('[data-agent-empty]'); if (age) { agentPopId = '__empty__'; renderAgentPop(); return; }
+      const cpid = t.closest('[data-copy-pid]'); if (cpid) { navigator.clipboard?.writeText(cpid.dataset.copyPid).then(() => toast('已复制项目 ID')).catch(() => toast('复制失败')); return; }
+      const grm = t.closest('[data-goto-room]'); if (grm) { closeAgentPop(); act('room.open', { roomId: grm.dataset.gotoRoom }); return; }
       const agc = t.closest('[data-agent-close]'); if (agc) { closeAgentPop(); return; }
       const fi = t.closest('[data-focus-item]'); if (fi) { closeAgentPop(); act('view.focus', { itemId: fi.dataset.focusItem }); return; }
       const zl = t.closest('.zone-label'); if (zl) { act('view.focusZone', { zoneId: zl.dataset.zone }); return; }
