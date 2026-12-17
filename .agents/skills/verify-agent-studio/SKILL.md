@@ -40,6 +40,7 @@ npm run metrics
 2. `npm run verify:ci` 或 `npm run verify` 的 `ALL VERIFICATIONS PASSED.` 输出。
 3. 若刷新了界面截图，用 `read_file` 实际查看 `docs/screenshots/hero-canvas.png`、`docs/screenshots/learn-desk-math.png`、`docs/screenshots/learn-mindmap.png`。
 4. 观察 `npm run metrics` 的 `5xx` 计数（必须为 `0`）与 `p95Ms`。
+5. **常开页面热更新闭环**：验证线上 `GET /` 的 `Cache-Control` 含 `no-store`、注入 `?v=<uiHash>` 且与 `GET /api/live` 一致、不含已删除元素。
 
 ## 5. 清理（Cleanup）
 
@@ -52,7 +53,7 @@ npm run metrics
 | 改动部位 | 对应必跑命令 | 重点看哪条断言 |
 |---|---|---|
 | `public/render-md.js` | `npm run verify:ci` | `render-md` 单元测试（`\frac{T_{full\_state}}` 与 SVG XSS） |
-| `server.mjs` / `lib/*` / `mcp.mjs` | `npm run check` | `403`/`423` 门禁、CSP `sandbox allow-scripts`、`/api/metrics`、`11` 个 MCP 工具 |
-| `public/app.js` / `styles.css` / `index.html` | `npm run verify` | 双视口 Playwright + 刷新 `docs/screenshots/*.png` 并肉眼读图 |
+| `server.mjs` / `lib/*` / `mcp.mjs` | `npm run check` | `403`/`423` 门禁、CSP `sandbox allow-scripts`、`/api/metrics`、`11` 个 MCP 工具、`GET /` 防缓存与 `uiHash` |
+| `public/app.js` / `styles.css` / `index.html` | `npm run verify` | 双视口 Playwright + 刷新 `docs/screenshots/*.png` + `uiHash` 变更自动 reload 逻辑 |
 | `README*.md` / `skills/*` | `npm run lint` | 本地链接存在、`Release-vX.Y.Z` 徽章一致、无横竖图混排、无泄漏个人路径 |
 | 发布压缩包 `scripts/build-release.ps1` | `npm run pack:release` | 输出 `dist/agent-studio-v*.zip` + `SHA256SUMS.txt` |

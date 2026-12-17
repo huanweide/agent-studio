@@ -3,6 +3,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
   ROOT, DATA_DIR, PROJECTS_DIR, TRASH_DIR, ensureDirs, nowIso, readJson, writeJson,
@@ -18,6 +19,14 @@ const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const VERSION = '1.1.0';
+function computeUiHash() {
+  const h = crypto.createHash('sha256');
+  for (const f of ['index.html', 'styles.css', 'render-md.js', 'app.js']) {
+    try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* ignore */ }
+  }
+  return h.digest('hex').slice(0, 10);
+}
+const UI_HASH = computeUiHash();
 
 ensureDirs();
 const studio = loadStudio();
@@ -1658,8 +1667,31 @@ function sendText(res, code, text, type = 'text/plain; charset=utf-8') {
 function sendFile(res, file, req) {
   fs.readFile(file, (err, buf) => {
     if (err) return sendJson(res, 404, { error: '文件不存在' });
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    const ext = path.extname(file).toLowerCase();
+    const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream' };
+    if (ext === '.html' || ext === '.js' || ext === '.css') {
+      headers['Cache-Control'] = 'no-store, no-cache, must-revalidate';
+      headers['Pragma'] = 'no-cache';
+    } else {
+      headers['Cache-Control'] = 'no-cache';
+    }
+    res.writeHead(200, headers);
     res.end(buf);
+  });
+}
+function sendIndexHtml(res) {
+  fs.readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8', (err, html) => {
+    if (err) return sendJson(res, 404, { error: 'index.html 不存在' });
+    const bust = html
+      .replace('href="/styles.css"', `href="/styles.css?v=${UI_HASH}"`)
+      .replace('src="/render-md.js"', `src="/render-md.js?v=${UI_HASH}"`)
+      .replace('src="/app.js"', `src="/app.js?v=${UI_HASH}"`);
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Pragma': 'no-cache',
+    });
+    res.end(bust);
   });
 }
 function readBody(req, limit = 16 * 1024 * 1024) {
@@ -1687,7 +1719,7 @@ const server = http.createServer(async (req, res) => {
   });
   try {
     // ---- 静态 ----
-    if (req.method === 'GET' && (p === '/' || p === '/index.html')) return sendFile(res, path.join(PUBLIC_DIR, 'index.html'));
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) return sendIndexHtml(res);
     if (req.method === 'GET' && (p === '/app.js' || p === '/styles.css' || p === '/render-md.js')) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
     if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204); return res.end(); }
     let m;
@@ -1720,16 +1752,16 @@ const server = http.createServer(async (req, res) => {
     }
     // ---- API ----
     if (p === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, name: studio.name, version: VERSION, port: PORT, projects: studio.projects.length, dataDir: DATA_DIR });
+      return sendJson(res, 200, { ok: true, name: studio.name, version: VERSION, uiHash: UI_HASH, port: PORT, projects: studio.projects.length, dataDir: DATA_DIR });
     }
     if (p === '/api/metrics' && req.method === 'GET') {
       return sendJson(res, 200, buildMetricsSnapshot());
     }
     if (p === '/api/studio' && req.method === 'GET') {
-      return sendJson(res, 200, { studio: { name: studio.name, owner: studio.owner, version: VERSION }, projects: listProjects(), liveNav });
+      return sendJson(res, 200, { studio: { name: studio.name, owner: studio.owner, version: VERSION, uiHash: UI_HASH }, projects: listProjects(), liveNav });
     }
     if (p === '/api/live' && req.method === 'GET') {
-      return sendJson(res, 200, { liveNav });
+      return sendJson(res, 200, { liveNav, uiHash: UI_HASH });
     }
     if (p === '/api/open' && req.method === 'POST') {
       const b = await readBody(req);

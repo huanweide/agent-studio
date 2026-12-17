@@ -21,7 +21,7 @@
   let panelOpen = storedPanel !== null ? storedPanel !== '0' : window.innerWidth > 720;
   let drag = null, pan = null, marq = null, connectFrom = null, spaceDown = false, interactiveItemId = null;
   let comp = null, popId = null, popAt = null, agentPopId = null, drawerOpen = false, modalOpen = false, lbItem = null;
-  let lastUiSeq = -1, lastNavSeq = -1, toastTimer = null, busy = false, deskDraft = '';
+  let lastUiSeq = -1, lastNavSeq = -1, bootedUiHash = null, reloadingUi = false, toastTimer = null, busy = false, deskDraft = '';
   let selectedTpl = 'canvas', selectedKind = 'canvas', selectedSection = 'work', selectedColor = '#5B4BD6', modalMd = '';
   const mmState = { sc: 1, ox: 0, oy: 0 };
 
@@ -1362,6 +1362,15 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     if (!PJ || !S || (!force && (drag || marq || pan))) return;
     try {
       const [j, lv] = await Promise.all([api(`/api/projects/${PJ.id}/state`), api('/api/live')]);
+      if (lv && lv.uiHash) {
+        if (!bootedUiHash) bootedUiHash = lv.uiHash;
+        else if (lv.uiHash !== bootedUiHash && !reloadingUi) {
+          reloadingUi = true;
+          toast('前端资源已更新，正在自动刷新…', 1500);
+          setTimeout(() => location.reload(), 250);
+          return;
+        }
+      }
       if (lv && lv.liveNav) {
         if (lastNavSeq === -1) lastNavSeq = lv.liveNav.seq || 0;
         else if ((lv.liveNav.seq || 0) > lastNavSeq) {
@@ -1387,6 +1396,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       STUDIO = { studio: s.studio, projects: s.projects };
       TPL = t;
       if (s.liveNav) lastNavSeq = s.liveNav.seq || 0;
+      if (s.studio && s.studio.uiHash) bootedUiHash = s.studio.uiHash;
     } catch (e) {
       document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:#6E6A5E;background:#EFEDE6">连不上服务（8780）——在 agent-studio 目录跑 <code style="margin:0 4px">node server.mjs</code> 再刷新</div>`;
       return;

@@ -204,6 +204,17 @@ async function testProtocolAndSecurity() {
     const autoAgent = (stAfter.data.state.roster || []).find((a) => /agent/i.test(a.name));
     assert.ok(autoAgent && autoAgent.glyph && autoAgent.doing, '真实 Agent 执行写动作后应自动登记到 roster');
 
+    // 前端防缓存、资源指纹与自动热重载闭环检查
+    const lv = await req('GET', '/api/live');
+    assert.equal(lv.status, 200);
+    assert.ok(typeof lv.data.uiHash === 'string' && lv.data.uiHash.length >= 8, 'live 接口应暴露前端 uiHash 指纹');
+    const idxRes = await req('GET', '/');
+    assert.equal(idxRes.status, 200);
+    assert.ok((idxRes.headers.get('cache-control') || '').includes('no-store'), '首页必须返回 no-store 防缓存头');
+    assert.ok(idxRes.text.includes(`/app.js?v=${lv.data.uiHash}`), '首页应注入 app.js 版本指纹');
+    assert.ok(idxRes.text.includes(`/styles.css?v=${lv.data.uiHash}`), '首页应注入 styles.css 版本指纹');
+    assert.ok(!idxRes.text.includes('demo-toggle'), '线上首页不应存在 demo-toggle');
+
     // 运行仪表 /api/metrics 验证
     const met = await req('GET', '/api/metrics');
     assert.equal(met.status, 200);

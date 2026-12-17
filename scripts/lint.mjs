@@ -157,5 +157,15 @@ for (const name of readmeNames) {
   else fail(`${name} 图片矩阵排版规范`, layoutIssues.join('; '));
 }
 
+// 5. 前端防缓存与自动热更新闭环检查
+const appSrc = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+const hasServerBust = serverSrc.includes('UI_HASH') && serverSrc.includes('no-store') && serverSrc.includes('?v=${UI_HASH}');
+const hasClientReload = appSrc.includes('uiHash') && appSrc.includes('location.reload()');
+if (hasServerBust && hasClientReload) {
+  ok('前端防缓存与自动热更新闭环', 'UI_HASH + no-store + ?v=hash + poll 自动 reload 就绪');
+} else {
+  fail('前端防缓存与自动热更新闭环', `server=${hasServerBust}, client=${hasClientReload}`);
+}
+
 console.log(`\nLint 完成: ${passed} 通过, ${failed} 失败`);
 process.exit(failed > 0 ? 1 : 0);
