@@ -21,6 +21,7 @@
   let panelOpen = storedPanel !== null ? storedPanel !== '0' : window.innerWidth > 720;
   let drag = null, pan = null, marq = null, connectFrom = null, spaceDown = false, interactiveItemId = null;
   let comp = null, popId = null, popAt = null, agentPopId = null, drawerOpen = false, modalOpen = false, lbItem = null;
+  let trashMode = false, trashHot = false;
   let lastUiSeq = -1, lastNavSeq = -1, bootedUiHash = null, reloadingUi = false, toastTimer = null, busy = false, deskDraft = '';
   let selectedTpl = 'canvas', selectedKind = 'canvas', selectedSection = 'work', selectedColor = '#5B4BD6', modalMd = '';
   const mmState = { sc: 1, ox: 0, oy: 0 };
@@ -29,7 +30,7 @@
   ['sidebar', 'sb-backdrop', 'btn-collapse', 'btn-open-panel', 'main', 'stage', 'world', 'zones', 'edges', 'items', 'brand-name', 'brand-stats', 'btn-add-note',
     'agent-strip', 'project-list', 'room-list-work', 'room-list-learn', 'room-panel', 'btn-new-project', 'btn-new-work-room', 'btn-new-learn-room', 'btn-brief', 'btn-export', 'btn-help',
     'toolbar', 'minimap', 'zoom-label', 'zoom-in', 'zoom-out', 'zoom-one', 'zoom-fit', 'nav-banner', 'popover', 'composer', 'agent-pop', 'drawer', 'modal', 'modal-body',
-    'modal-x', 'lightbox', 'lb-img', 'lb-cap', 'toast', 'marquee', 'file-input', 'view-desk', 'view-flow'].forEach((id) => {
+    'modal-x', 'lightbox', 'lb-img', 'lb-cap', 'toast', 'marquee', 'file-input', 'view-desk', 'view-flow', 'btn-trash', 'trash-bar'].forEach((id) => {
     els[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
   });
   els.minimap = document.getElementById('minimap');
@@ -201,7 +202,7 @@
     if (!STUDIO) return;
     if (!PJ || !S) { renderNoProject(); return; }
     const r = activeRoom();
-    document.body.className = `mode-${r.kind}` + (panelOpen ? '' : ' panel-closed');
+    document.body.className = `mode-${r.kind}` + (panelOpen ? '' : ' panel-closed') + (trashMode ? ' trash-mode' : '');
     applyCanvasBg();
     renderSidebar();
     renderAgentStrip();
@@ -210,6 +211,7 @@
     else if (r.kind === 'desk') renderDesk(r);
     else renderFlow(r);
     restoreInput(focus);
+    renderTrashBar();
   }
 
   function renderNoProject() {
@@ -419,6 +421,7 @@
       + (connectFrom === it.id ? ' connect-src' : '')
       + (workingSet.has(it.id) ? ' working' : '')
       + (it.review === 'rejected' ? ' rejected' : '')
+      + (trashMode && sel.has(it.id) ? ' trash-pick' : '')
       + (isInter ? ' interactive' : '');
     el.style.left = it.x + 'px';
     el.style.top = it.y + 'px';
@@ -704,6 +707,84 @@
     if (drawerOpen) { renderDrawer(); els.drawer.classList.remove('hidden'); } else els.drawer.classList.add('hidden');
   }
   function closeDrawer() { drawerOpen = false; els.drawer.classList.add('hidden'); }
+
+  // ---------------------------------------------------------------- 删除模式（垃圾桶）
+  function trashRect() {
+    if (!els.btnTrash) return null;
+    const r = els.btnTrash.getBoundingClientRect();
+    return { l: r.left - 14, t: r.top - 14, r: r.right + 14, b: r.bottom + 14 };
+  }
+  function overTrash(sx, sy) {
+    const b = trashRect();
+    return !!b && sx >= b.l && sx <= b.r && sy >= b.t && sy <= b.b;
+  }
+  function setTrashHot(v) {
+    if (trashHot === v) return;
+    trashHot = v;
+    if (els.btnTrash) els.btnTrash.classList.toggle('hot', v);
+    document.body.classList.toggle('trash-dragging', v);
+  }
+  function toggleTrashMode(force) {
+    const next = force === undefined ? !trashMode : !!force;
+    if (next === trashMode) return;
+    trashMode = next;
+    sel = new Set();
+    selEdge = null;
+    if (els.btnTrash) els.btnTrash.classList.toggle('on', trashMode);
+    document.body.classList.toggle('trash-mode', trashMode);
+    paintSelection();
+    scheduleUiSet({ selection: [] });
+    renderTrashBar();
+    if (trashMode) toast('删除模式：点卡片选择，再点「删除所选」；也可以直接把卡片拖到垃圾桶');
+  }
+  function trashPick(id) {
+    if (sel.has(id)) sel.delete(id); else sel.add(id);
+    paintSelection();
+    renderTrashBar();
+    scheduleUiSet({ selection: [...sel] });
+  }
+  function renderTrashBar() {
+    const bar = els.trashBar;
+    if (!bar) return;
+    const r = activeRoom();
+    if (!trashMode || !r || r.kind !== 'canvas') { bar.classList.add('hidden'); return; }
+    const n = sel.size;
+    bar.classList.remove('hidden');
+    bar.innerHTML = '<span class="tbar-tip">点卡片选择</span>'
+      + `<span class="tbar-n">已选 <b>${n}</b></span>`
+      + `<button class="btn danger" id="trash-do"${n ? '' : ' disabled'}>删除所选</button>`
+      + '<button class="btn ghost" id="trash-cancel">取消</button>';
+    const doBtn = bar.querySelector('#trash-do');
+    if (doBtn) doBtn.addEventListener('click', confirmBulkDelete);
+    const cancelBtn = bar.querySelector('#trash-cancel');
+    if (cancelBtn) cancelBtn.addEventListener('click', () => toggleTrashMode(false));
+  }
+  async function deleteItems(ids) {
+    let done = 0;
+    for (const id of ids) { const j = await act('item.delete', { id }); if (j) done += 1; }
+    return done;
+  }
+  function confirmBulkDelete() {
+    const r = activeRoom();
+    if (!r || !sel.size) return;
+    const ids = [...sel];
+    const names = ids.map((id) => itemName(itemById(id))).filter(Boolean);
+    const head = names.slice(0, 6).join('、');
+    openModal(`<h2>删除 ${ids.length} 张卡片？</h2>`
+      + `<p class="lead">${esc(head)}${names.length > 6 ? ` 等 ${names.length} 项` : ''}</p>`
+      + `<p class="lead" style="font-size:12px">删除后进回收站，可以恢复。</p>`
+      + `<div class="modal-acts"><button class="btn ghost" data-tcancel="1">取消</button><button class="btn danger" data-tok="1">删除 ${ids.length} 项</button></div>`);
+    const ok = els.modalBody.querySelector('[data-tok]');
+    if (ok) ok.addEventListener('click', async () => {
+      closeModal();
+      const done = await deleteItems(ids);
+      sel = new Set();
+      toggleTrashMode(false);
+      toast(`已删除 ${done} 项 · 回收站可恢复`);
+    });
+    const cancel = els.modalBody.querySelector('[data-tcancel]');
+    if (cancel) cancel.addEventListener('click', closeModal);
+  }
   function openLightbox(id) {
     const it = itemById(id); if (!it) return;
     lbItem = id; updateLightbox(it); els.lightbox.classList.remove('hidden');
@@ -1106,6 +1187,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     const markEl = e.target.closest('.card.mark');
     if (markEl && tool === 'select') { openPopover(markEl.dataset.mark, [e.clientX, e.clientY]); return; }
     const itemEl = e.target.closest('.card[data-id]');
+    if (trashMode) {
+      if (itemEl) { trashPick(itemEl.dataset.id); e.preventDefault(); }
+      return;
+    }
     if (tool === 'pin') {
       if (itemEl) { openComposer({ type: 'pin', itemId: itemEl.dataset.id }); e.preventDefault(); }
       return;
@@ -1169,6 +1254,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       const dx = (e.clientX - drag.clientX) / cam.z, dy = (e.clientY - drag.clientY) / cam.z;
       if (Math.abs(dx) > 2 || Math.abs(dy) > 2) drag.moved = true;
       if (!drag.moved) return;
+      setTrashHot(overTrash(e.clientX, e.clientY));
       for (const id of drag.ids) {
         const el = els.items.querySelector(`.card[data-id="${id}"]`); const o = drag.orig[id]; if (!el || !o) continue;
         el.style.left = Math.round(o.x + dx) + 'px'; el.style.top = Math.round(o.y + dy) + 'px';
@@ -1203,9 +1289,19 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     }
     if (drag && drag.type === 'items') {
       const d = drag; drag = null;
+      const dropTrash = overTrash(e.clientX, e.clientY);
+      setTrashHot(false);
       if (!d.moved) {
         if (d.pvEnterId) { setInteractive(d.pvEnterId); return; }
         if (d.collapseTo) { sel = new Set([d.collapseTo]); paintSelection(); scheduleUiSet({ selection: [...sel] }); }
+        return;
+      }
+      if (dropTrash) {
+        const done = await deleteItems(d.ids);
+        sel = new Set();
+        paintSelection();
+        scheduleUiSet({ selection: [] });
+        toast(`已删除 ${done} 项 · 回收站可恢复`);
         return;
       }
       const dx = (e.clientX - d.clientX) / cam.z, dy = (e.clientY - d.clientY) / cam.z;
@@ -1233,6 +1329,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
   // ---------------------------------------------------------------- 事件绑定
   function setToolLocal(t) {
     if (t === 'image') { els.fileInput.value = ''; els.fileInput.click(); return; }
+    if (trashMode) toggleTrashMode(false);
     if (t === tool) return;
     act('tool.set', { tool: t });
   }
@@ -1258,7 +1355,8 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       openComposer({ type: 'note', world: { x: w[0], y: w[1] } });
     });
     // 工具条
-    $$('#toolbar .tb').forEach((b) => b.addEventListener('click', () => setToolLocal(b.dataset.tool)));
+    $$('#toolbar .tb[data-tool]').forEach((b) => b.addEventListener('click', () => setToolLocal(b.dataset.tool)));
+    if (els.btnTrash) els.btnTrash.addEventListener('click', () => toggleTrashMode());
     // 缩放
     const zoomOne = () => {
       const sr = stageRect(), cx = sr.left + sr.width / 2, cy = sr.top + sr.height / 2;
@@ -1330,11 +1428,13 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         if (e.key === 'Delete' || e.key === 'Backspace') {
           e.preventDefault();
           if (selEdge) { const id = selEdge; selEdge = null; act('edge.delete', { id }); return; }
+          if (trashMode) { confirmBulkDelete(); return; }
           if (sel.size) { const ids = [...sel]; (async () => { for (const id of ids) await act('item.delete', { id }); })(); }
           return;
         }
       }
       if (e.key === 'Escape') {
+        if (trashMode) { toggleTrashMode(false); return; }
         if (interactiveItemId) setInteractive(null);
         else if (comp) hideComposer();
         else if (popId) closePopover();
