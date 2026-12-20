@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 简体中文 | [English](README.en.md)
 
@@ -85,8 +85,8 @@
 | 能力项 | 实测规格 | 说明 |
 |---|---|---|
 | **运行时依赖** | `0` 个 npm 第三方包 | 纯 Node.js 18+ 原生 HTTP + 原生浏览器 JS/CSS（含离线公式与 Markdown 渲染器） |
-| **统一动作总线** | `44` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单 |
-| **MCP 与 CLI** | `11` 个 MCP 工具 · `17` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`，CLI 自带 `doctor` 与 `metrics` |
+| **统一动作总线** | `44` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单、画布背景图/动图（`project.background`） |
+| **MCP 与 CLI** | `12` 个 MCP 工具 · `19` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`/`studio_board`，CLI 自带 `doctor` 与 `metrics`、`board`（一键白板截图+标注清单）、`bg`（画布背景） |
 | **权限与隔离** | `403` / `423` 硬门禁 + CSP 沙箱 | 关单（`mark.resolve`）与锁文档（`doc.setStatus`）仅人可点；`preview` 走 `sandbox allow-scripts` |
 | **运行遥测与 CI** | `/api/metrics` + GitHub Actions | 内存实时统计 p50/p95 延迟与人机动作比，4xx/慢请求落盘；PR 自动跑 `lint` + `verify:ci` |
 | **内置大模型权重** | ❌ 不内置 | 作为工作空间与协议底座，接入你现有的 Antigravity / Claude Code / Codex / Cursor 等 Agent |
@@ -178,16 +178,16 @@ Agent（MCP / CLI）  ── POST /agent  ──┘       │                   
 agent-studio/
 ├── server.mjs                  # HTTP 服务、invoke() 动作总线、拓扑排版、/api/metrics 遥测
 ├── mcp.mjs                     # MCP stdio JSON-RPC 服务（11 个工具）
-├── agent.mjs                   # CLI 客户端（17 条命令，含 doctor / metrics）
+├── agent.mjs                   # CLI 客户端（19 条命令，含 doctor / metrics / board / bg）
 ├── lib/                        # store.mjs、templates.mjs（6 模板）、capabilities.mjs（44 动作）
 ├── public/                     # index.html、styles.css、render-md.js（离线渲染）、app.js
 ├── skills/agent-studio/        # 开源通用版 Agent Skill（SKILL.md）
 ├── .agents/skills/verify-agent-studio/  # 项目专属回归验证 Skill
 ├── .github/workflows/ci.yml    # GitHub Actions 自动化 lint + verify:ci 门禁
-└── scripts/                    # art.mjs、seed-demo.mjs、lint.mjs、verify.mjs、build-release.ps1
+└── scripts/                    # art.mjs、seed-demo.mjs、lint.mjs、verify.mjs、build-release.ps1、board.mjs、lint-board.mjs
 ```
 
-**11 个 MCP 工具**：`studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export`。
+**12 个 MCP 工具**：`studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export` · `studio_board`。
 
 </details>
 
@@ -203,6 +203,9 @@ agent-studio/
 | `npm run doctor` | 一键体检：Node 版本、核心文件、HTTP 服务存活、5xx 错误率与项目存储健康 |
 | `npm run metrics` | 打印运行仪表盘：总请求、2xx/4xx/5xx、p50/p95/max 延迟、人机动作比与最近报错 |
 | `npm run pack:release` | 打包干净的发布包与独立 Skill 压缩包，并输出 `SHA256SUMS.txt` |
+| `node agent.mjs board <项目> [--room=..] [--zone=分区名] [--out=..png] [--no-shot]` | **给用户看项目只要这一条**：切屏 → 适应全板 → 白板截图（`studio-data/boards/`）→ 标注清单（分区 / 卡片 ✓保留 ✗删除 / 未处理批注） |
+| `node agent.mjs bg <项目> --file=<png|jpg|gif|webp> [--fit=cover\|contain\|tile] [--dim=0.15]` | 画布背景换成图片或动图（GIF 自动播放）；`--clear` 恢复纸色点阵 |
+| `npm run lint:board -- <项目>` | 看板展示体检：空板、无图、资产缺失、卡片不在分区、分区重叠、批注锚失效、流程台状态非法（有失败先修再发） |
 
 - **后续路线图**：画布分区一键导出 SVG/PNG；未处理 `♥` 批注快捷键轮巡；「暖纸 / 暗夜」双主题一键切换。
 - **License**：[MIT](LICENSE)

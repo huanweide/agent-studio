@@ -369,6 +369,28 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       result = { demo: ctx.project.demo };
       break;
     }
+    case 'project.background': {
+      // 2026-12-20：画布背景可以换成自己的图片/动图（GIF 在 CSS 背景里会自己动）
+      if (args.clear) {
+        if (st.meta) delete st.meta.background;
+        say('清除画布背景（恢复纸色点阵）', null, activeRoomOf(st));
+        result = { background: null };
+        break;
+      }
+      const src = String(args.asset || args.url || '').trim();
+      if (!src) fail(400, '要给 asset（/p/<pid>/assets/…，先上传）或 url（http(s)://… 外链）');
+      let okSrc = /^https?:\/\//i.test(src);
+      const mm = src.match(/^\/p\/([a-z0-9][a-z0-9-]*)\/assets\/([A-Za-z0-9._-]+)$/);
+      if (!okSrc && mm && mm[1] === ctx.id && !mm[2].includes('..')) okSrc = fs.existsSync(path.join(pFiles(ctx.id).assetsDir, mm[2]));
+      if (!okSrc) fail(400, '背景图不存在：先 POST /api/projects/<pid>/upload（png/jpg/gif/webp）拿 url，再传 asset');
+      const fit = ['cover', 'contain', 'tile'].includes(String(args.fit)) ? String(args.fit) : 'cover';
+      const dim = Math.max(0, Math.min(0.85, Number(args.dim) || 0));
+      if (!st.meta) st.meta = {};
+      st.meta.background = { asset: mm && okSrc ? src : '', url: /^https?:\/\//i.test(src) ? src : '', fit, dim, at: nowIso() };
+      say('设置画布背景图', null, activeRoomOf(st));
+      result = { background: st.meta.background };
+      break;
+    }
     // ---------------- 工作区 ----------------
     case 'room.open': {
       const r = roomById(st, args.roomId);

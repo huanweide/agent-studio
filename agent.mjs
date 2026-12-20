@@ -113,6 +113,10 @@ async function main() {
   do <项目> <action> [--k=v ...] [--htmlFile=..] [--svgFile=..] [--json]  以 Agent 身份调动作
   watch <项目> [秒=20] [--types=a,b]       等新事件
   export <项目>                            打印 SPEC-OUT Markdown
+  board <项目> [--room=id] [--zone=分区名] [--out=..png] [--no-shot] [--width=1440] [--height=900]
+                                           ★给斯瑞看板一条龙：切屏 + 适应全板 + 白板截图 + 标注清单（默认展示只发这两样；10 秒内出结果）
+  bg <项目> (--file=图片.png|.gif [--fit=cover|contain|tile] [--dim=0.15] | --url=https://… | --clear)
+                                           画布背景换成图片/动图 GIF（传到项目 assets 再设）；--clear 恢复纸色点阵
 
   环境变量：STUDIO_URL（默认 ${BASE}） · STUDIO_AUTHOR（默认 ${AUTHOR}）`);
     return;
@@ -358,6 +362,52 @@ async function main() {
     }
     console.log('（watch 结束）');
     return;
+  }
+  if (cmd === 'board') {
+    try {
+      const { runBoard } = await import('./scripts/board.mjs');
+      const r = await runBoard(positionals[0], flags, { BASE, AUTHOR });
+      if (flags.json) return console.log(JSON.stringify(r, null, 2));
+      console.log(r.shotNote || '（未截图）');
+      console.log(`画面已切到：${r.url}`);
+      console.log('');
+      console.log(r.digest);
+      return;
+    } catch (e) { die(e.message || String(e)); }
+  }
+  if (cmd === 'bg') {
+    try {
+      const p = await resolveProject(positionals[0]);
+      const sendBg = async (args) => {
+        const r = await fetch(`${BASE}/api/projects/${p.id}/agent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'project.background', args, author: AUTHOR }) });
+        return r.json();
+      };
+      if (flags.clear) {
+        const j = await sendBg({ clear: true });
+        if (!j.ok) die('失败：' + (j.error || ''));
+        console.log('画布背景已清除（恢复纸色点阵）');
+        return;
+      }
+      let asset = '';
+      if (flags.file) {
+        const fsMod = await import('node:fs');
+        const pathMod = await import('node:path');
+        const fp = pathMod.resolve(String(flags.file));
+        const buf = fsMod.readFileSync(fp);
+        const ext = pathMod.extname(fp).toLowerCase();
+        const mime = ext === '.gif' ? 'image/gif' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.svg' ? 'image/svg+xml' : 'image/jpeg';
+        const upRes = await fetch(`${BASE}/api/projects/${p.id}/upload`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: pathMod.basename(fp), dataUrl: `data:${mime};base64,${buf.toString('base64')}` }) });
+        const up = await upRes.json();
+        if (!up.ok) die('上传失败：' + (up.error || ''));
+        asset = up.url;
+      }
+      const args = { fit: flags.fit || 'cover', dim: flags.dim !== undefined ? Number(flags.dim) : 0 };
+      if (asset) args.asset = asset; else if (flags.url) args.url = String(flags.url); else die('要给 --file=<本地图片/动图>，或 --url=<https 外链>，或 --clear');
+      const j = await sendBg(args);
+      if (!j.ok) die('失败：' + (j.error || ''));
+      console.log(`画布背景已设为：${args.asset || args.url}（fit=${args.fit}，dim=${args.dim}；支持 GIF 动图，浏览器里自动播放）`);
+      return;
+    } catch (e) { die(e.message || String(e)); }
   }
   if (cmd === 'export') {
     const p = await resolveProject(positionals[0]);

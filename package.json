@@ -9,6 +9,8 @@
     "start": "node server.mjs",
     "demo": "node scripts/seed-demo.mjs",
     "cli": "node agent.mjs",
+    "board": "node agent.mjs board",
+    "lint:board": "node scripts/lint-board.mjs",
     "mcp": "node mcp.mjs",
     "lint": "node scripts/lint.mjs",
     "doctor": "node agent.mjs doctor",

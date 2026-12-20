@@ -262,7 +262,7 @@ async function testMcp() {
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
   const list = await waitId(2);
   const names = list.result.tools.map((t) => t.name);
-  for (const need of ['studio_feedback', 'studio_brief', 'studio_open', 'studio_invoke', 'studio_ui']) {
+  for (const need of ['studio_feedback', 'studio_brief', 'studio_open', 'studio_invoke', 'studio_ui', 'studio_board']) {
     assert.ok(names.includes(need), `缺少 MCP 工具 ${need}`);
   }
 

@@ -7,7 +7,7 @@ const AUTHOR = process.env.STUDIO_AUTHOR || 'MCP Agent';
 const TOOLS = [
   { name: 'studio_projects', description: 'List all projects in agent-studio (id, name, template, room count, open mark count).', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_templates', description: 'List the 6 project templates and 3 room types (canvas / desk / flow).', inputSchema: { type: 'object', properties: {} } },
-  { name: 'studio_capabilities', description: 'List all 44 unified actions and their arguments. Read this before invoking actions.', inputSchema: { type: 'object', properties: {} } },
+  { name: 'studio_capabilities', description: 'List all unified actions and their arguments. Read this before invoking actions.', inputSchema: { type: 'object', properties: {} } },
   { name: 'studio_create_project', description: 'Create a new project. template: canvas / review / desk / flow / studio (work+learn) / study (learn only).', inputSchema: { type: 'object', properties: { name: { type: 'string' }, template: { type: 'string' }, description: { type: 'string' } }, required: ['name'] } },
   { name: 'studio_state', description: 'Read full project state (rooms / items / marks / docs / flow / roster / ui). Accepts project id or partial name.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_ui', description: 'Read machine-readable screen manifest: active room, camera, selection, room summaries (work/learn), and available controls.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
@@ -16,6 +16,7 @@ const TOOLS = [
   { name: 'studio_brief', description: 'Generate a Markdown handoff brief covering Work outputs, Learn architecture/notes, and open todos for other agents.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_open', description: 'Focus a project, room, doc, or card for the user; set openView=true for standalone view link, launchBrowser=true to open OS browser.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, roomId: { type: 'string' }, itemId: { type: 'string' }, docId: { type: 'string' }, openView: { type: 'boolean' }, launchBrowser: { type: 'boolean' }, message: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_export', description: 'Export project SPEC-OUT Markdown (overview, rooms, outputs, mark ledger, open issues, recent events).', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
+  { name: 'studio_board', description: 'One-command showcase for the user: focus the project room, fit the board, take a whiteboard screenshot (headless Edge via playwright-core) and return the annotation digest (zones, cards with kept/rejected/reply status, open marks). Default answer to "show me the project" is this digest + the screenshot path.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, room: { type: 'string' }, zone: { type: 'string' }, maxlen: { type: 'number' }, noShot: { type: 'boolean' } }, required: ['project'] } },
 ];
 
 async function http(method, path, body) {
@@ -95,6 +96,17 @@ async function call(name, a = {}) {
       const p = await resolve(a.project);
       const r = await fetch(`${BASE}/api/projects/${p.id}/export`);
       return await r.text();
+    }
+    case 'studio_board': {
+      const p = await resolve(a.project);
+      const { runBoard } = await import('./scripts/board.mjs');
+      const flags = {};
+      if (a.room) flags.room = a.room;
+      if (a.zone) flags.zone = a.zone;
+      if (a.maxlen) flags.maxlen = a.maxlen;
+      if (a.noShot) flags['no-shot'] = true;
+      const r = await runBoard(p.id, flags, { BASE, AUTHOR });
+      return [r.shotNote || '（未截图）', `画面已切到：${r.url}`, '', r.digest].join('\n');
     }
     default: throw new Error('未知工具 ' + name);
   }

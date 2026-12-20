@@ -167,5 +167,18 @@ if (hasServerBust && hasClientReload) {
   fail('前端防缓存与自动热更新闭环', `server=${hasServerBust}, client=${hasClientReload}`);
 }
 
+// 6. 「给斯瑞看板」默认协议（2026-12-20 复盘固化）：CLI + 体检 + 技能里写明，缺一不可
+const boardCli = fs.readFileSync(path.join(ROOT, 'agent.mjs'), 'utf8');
+const hasBoardCli = boardCli.includes("cmd === 'board'")
+  && fs.existsSync(path.join(ROOT, 'scripts', 'board.mjs'))
+  && fs.existsSync(path.join(ROOT, 'scripts', 'lint-board.mjs'));
+if (hasBoardCli) ok('看板一条龙 CLI', 'agent.mjs board + scripts/board.mjs + scripts/lint-board.mjs');
+else fail('看板一条龙 CLI', '缺 cmd board / board.mjs / lint-board.mjs 之一');
+const skillMd = fs.readFileSync(path.join(ROOT, 'skills', 'agent-studio', 'SKILL.md'), 'utf8');
+const boardMarkers = ['agent.mjs board', '默认展示协议', '白板', '标注', '无边面板', 'CUA', 'lint-board'];
+const missBoard = boardMarkers.filter((m) => !skillMd.includes(m));
+if (missBoard.length === 0) ok('看板默认协议写入 SKILL.md', '只发白板图+标注 · 自己开侧边栏 · 等确认');
+else fail('看板默认协议写入 SKILL.md', '缺标记: ' + missBoard.join(', '));
+
 console.log(`\nLint 完成: ${passed} 通过, ${failed} 失败`);
 process.exit(failed > 0 ? 1 : 0);

@@ -175,12 +175,34 @@
     if (a) { a.focus(); try { a.setSelectionRange(c.ss, c.se) } catch { /* noop */ } }
   }
 
+  // 画布背景：项目 meta.background（图片/动图 gif；外链 url 或本地上传 asset）。GIF 交给 CSS 背景自己动。
+  function applyCanvasBg() {
+    const el = els.stage; if (!el) return;
+    const bg = S && S.meta && S.meta.background;
+    const src = bg && (bg.url || bg.asset);
+    if (!src) {
+      el.style.backgroundImage = ''; el.style.backgroundSize = ''; el.style.backgroundRepeat = ''; el.style.backgroundPosition = '';
+      el.classList.remove('has-bg');
+      return;
+    }
+    const dim = Math.min(0.85, Math.max(0, Number(bg.dim) || 0));
+    const fit = bg.fit === 'contain' || bg.fit === 'tile' ? bg.fit : 'cover';
+    const layers = [];
+    if (dim > 0) layers.push(`linear-gradient(rgba(239,237,230,${dim}),rgba(239,237,230,${dim}))`);
+    layers.push(`url("${String(src).replace(/"/g, '%22')}")`);
+    el.classList.add('has-bg');
+    el.style.backgroundImage = layers.join(', ');
+    el.style.backgroundSize = fit === 'tile' ? 'auto' : fit;
+    el.style.backgroundRepeat = fit === 'tile' ? 'repeat' : 'no-repeat';
+    el.style.backgroundPosition = 'center center';
+  }
   // ---------------------------------------------------------------- 渲染
   function render() {
     if (!STUDIO) return;
     if (!PJ || !S) { renderNoProject(); return; }
     const r = activeRoom();
     document.body.className = `mode-${r.kind}` + (panelOpen ? '' : ' panel-closed');
+    applyCanvasBg();
     renderSidebar();
     renderAgentStrip();
     const focus = captureInput();
