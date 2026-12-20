@@ -30,7 +30,7 @@
   ['sidebar', 'sb-backdrop', 'btn-collapse', 'btn-open-panel', 'main', 'stage', 'world', 'zones', 'edges', 'items', 'brand-name', 'brand-stats', 'btn-add-note',
     'agent-strip', 'project-list', 'room-list-work', 'room-list-learn', 'room-panel', 'btn-new-project', 'btn-new-work-room', 'btn-new-learn-room', 'btn-brief', 'btn-export', 'btn-help',
     'toolbar', 'minimap', 'zoom-label', 'zoom-in', 'zoom-out', 'zoom-one', 'zoom-fit', 'nav-banner', 'popover', 'composer', 'agent-pop', 'drawer', 'modal', 'modal-body',
-    'modal-x', 'lightbox', 'lb-img', 'lb-cap', 'toast', 'marquee', 'file-input', 'view-desk', 'view-flow', 'btn-trash', 'trash-bar'].forEach((id) => {
+    'modal-x', 'lightbox', 'lb-img', 'lb-cap', 'toast', 'marquee', 'file-input', 'view-desk', 'view-flow', 'btn-trash', 'trash-bar', 'ctx-menu'].forEach((id) => {
     els[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
   });
   els.minimap = document.getElementById('minimap');
@@ -718,6 +718,9 @@
     const b = trashRect();
     return !!b && sx >= b.l && sx <= b.r && sy >= b.t && sy <= b.b;
   }
+  function inBox(b, sx, sy) {
+    return !!b && sx >= b.l && sx <= b.r && sy >= b.t && sy <= b.b;
+  }
   function setTrashHot(v) {
     if (trashHot === v) return;
     trashHot = v;
@@ -784,6 +787,61 @@
     });
     const cancel = els.modalBody.querySelector('[data-tcancel]');
     if (cancel) cancel.addEventListener('click', closeModal);
+  }
+
+  // ---------------------------------------------------------------- 右键菜单
+  function closeCtxMenu() { if (els.ctxMenu) els.ctxMenu.classList.add('hidden'); }
+  function openCtxMenu(id, sx, sy) {
+    const el = els.ctxMenu; if (!el) return;
+    const r = activeRoom(); if (!r || r.kind !== 'canvas') { closeCtxMenu(); return; }
+    const it = id ? itemById(id) : null;
+    if (it && !sel.has(id)) { sel = new Set([id]); paintSelection(); scheduleUiSet({ selection: [...sel] }); }
+    const n = sel.size;
+    const canView = it && (it.kind === 'preview' || it.kind === 'svg' || it.kind === 'image');
+    const rows = [];
+    if (it) {
+      rows.push(['批注这张', 'mark', '💬']);
+      if (canView) rows.push(['新窗口打开', 'view', '↗']);
+      rows.push(['标为保留', 'keep', '✓']);
+      rows.push(['标为不行', 'reject', '✕']);
+      rows.push(['—', '', '']);
+      if (n > 1) rows.push([`删除所选 ${n} 项…`, 'del-sel', '🗑']);
+      rows.push([n > 1 ? '只删这一张' : '移入回收站', 'del', '🗑']);
+    } else {
+      rows.push(['新建便签', 'new-note', '＋']);
+      rows.push([`全选${r.items.filter((i) => !i.deleted).length ? '（' + r.items.filter((i) => !i.deleted).length + ' 张）' : ''}`, 'sel-all', '▣']);
+      rows.push(['适应全板', 'fit', '⤢']);
+    }
+    el.innerHTML = rows.map(([label, a, ic]) => label === '—'
+      ? '<div class="ctx-sep"></div>'
+      : `<button class="ctx-item${/^del/.test(a) ? ' danger' : ''}" data-ctx="${a}" data-id="${esc(id || '')}"><span class="ctx-ic">${ic}</span><span>${esc(label)}</span></button>`).join('');
+    el.classList.remove('hidden');
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = Math.max(6, Math.min(sx, window.innerWidth - w - 8)) + 'px';
+    el.style.top = Math.max(6, Math.min(sy, window.innerHeight - h - 8)) + 'px';
+  }
+  async function runCtx(a, id) {
+    closeCtxMenu();
+    if (a === 'mark') { if (id) openComposer({ type: 'pin', itemId: id }); }
+    else if (a === 'view') { if (id && PJ) window.open(`/view/${PJ.id}/${id}`, '_blank', 'noopener'); }
+    else if (a === 'keep') { if (id) await act('item.review', { id, verdict: 'kept' }); }
+    else if (a === 'reject') { if (id) await act('item.review', { id, verdict: 'rejected' }); }
+    else if (a === 'del') {
+      if (!id) return;
+      const done = await deleteItems([id]);
+      sel.delete(id); paintSelection(); renderTrashBar();
+      scheduleUiSet({ selection: [...sel] });
+      toast(`已删除 ${done} 项 · 回收站可恢复`);
+    } else if (a === 'del-sel') { confirmBulkDelete(); }
+    else if (a === 'new-note') {
+      const st = stageRect(); const w = screenToWorld(st.left + st.width / 2, st.top + st.height / 2);
+      openComposer({ type: 'note', world: { x: w[0], y: w[1] } });
+    } else if (a === 'sel-all') {
+      const rr = activeRoom(); if (!rr) return;
+      sel = new Set(rr.items.filter((i) => !i.deleted).map((i) => i.id));
+      paintSelection(); scheduleUiSet({ selection: [...sel] }); renderTrashBar();
+      toast(`已选 ${sel.size} 张`);
+    } else if (a === 'fit') { act('view.fit', {}); }
   }
   function openLightbox(id) {
     const it = itemById(id); if (!it) return;
@@ -1188,7 +1246,8 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     if (markEl && tool === 'select') { openPopover(markEl.dataset.mark, [e.clientX, e.clientY]); return; }
     const itemEl = e.target.closest('.card[data-id]');
     if (trashMode) {
-      if (itemEl) { trashPick(itemEl.dataset.id); e.preventDefault(); }
+      if (itemEl) { trashPick(itemEl.dataset.id); e.preventDefault(); return; }
+      marq = { sx: e.clientX, sy: e.clientY, additive: true, w: 0, h: 0 };
       return;
     }
     if (tool === 'pin') {
@@ -1224,6 +1283,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         type: 'items', clientX: e.clientX, clientY: e.clientY, ids: [...sel], orig: {}, moved: false,
         collapseTo: (wasSelected && sel.size > 1) ? id : null,
         pvEnterId: pvShield ? pvShield.dataset.pvEnter : null,
+        trashBox: trashRect(),
       };
       for (const sid of drag.ids) { const it = itemById(sid); if (it) drag.orig[sid] = { x: it.x, y: it.y }; }
       return;
@@ -1254,7 +1314,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       const dx = (e.clientX - drag.clientX) / cam.z, dy = (e.clientY - drag.clientY) / cam.z;
       if (Math.abs(dx) > 2 || Math.abs(dy) > 2) drag.moved = true;
       if (!drag.moved) return;
-      setTrashHot(overTrash(e.clientX, e.clientY));
+      setTrashHot(inBox(drag.trashBox, e.clientX, e.clientY));
       for (const id of drag.ids) {
         const el = els.items.querySelector(`.card[data-id="${id}"]`); const o = drag.orig[id]; if (!el || !o) continue;
         el.style.left = Math.round(o.x + dx) + 'px'; el.style.top = Math.round(o.y + dy) + 'px';
@@ -1289,7 +1349,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     }
     if (drag && drag.type === 'items') {
       const d = drag; drag = null;
-      const dropTrash = overTrash(e.clientX, e.clientY);
+      const dropTrash = inBox(d.trashBox, e.clientX, e.clientY);
       setTrashHot(false);
       if (!d.moved) {
         if (d.pvEnterId) { setInteractive(d.pvEnterId); return; }
@@ -1323,6 +1383,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         if (b.x < p2[0] && b.x + b.w > p1[0] && b.y < p2[1] && b.y + b.h > p1[1]) hit.add(it.id);
       }
       sel = hit; paintSelection(); scheduleUiSet({ selection: [...sel] });
+      if (trashMode) renderTrashBar();
     }
   }
 
@@ -1373,6 +1434,22 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     window.addEventListener('pointerup', () => { if (mmDrag) { mmDrag = false; scheduleUiSet({ cam }); } });
     // 画布指针
     els.stage.addEventListener('pointerdown', onDown);
+    els.stage.addEventListener('contextmenu', (e) => {
+      const r = activeRoom(); if (!r || r.kind !== 'canvas') return;
+      e.preventDefault();
+      const itemEl = e.target.closest('.card[data-id]');
+      openCtxMenu(itemEl ? itemEl.dataset.id : null, e.clientX, e.clientY);
+    });
+    if (els.ctxMenu) {
+      els.ctxMenu.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ctx]'); if (!b) return;
+        e.stopPropagation();
+        runCtx(b.dataset.ctx, b.dataset.id);
+      });
+    }
+    document.addEventListener('pointerdown', (e) => {
+      if (els.ctxMenu && !e.target.closest('#ctx-menu')) closeCtxMenu();
+    }, true);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     els.stage.addEventListener('dblclick', (e) => {
