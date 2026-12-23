@@ -64,7 +64,8 @@
     if (mk.anchor && mk.anchor.itemId) {
       const it = itemById(mk.anchor.itemId);
       if (!it || it.deleted) return null;
-      return { x: it.x + (mk.anchor.dx ?? 8), y: it.y + (mk.anchor.dy ?? 40) };
+      const siblings=activeRoom().marks.filter(m=>m.anchor?.itemId===it.id);
+      return {x:it.x+(it.w||240)+18,y:it.y+Math.max(0,siblings.findIndex(m=>m.id===mk.id))*114};
     }
     return { x: mk.anchor?.x ?? 0, y: mk.anchor?.y ?? 0 };
   }
@@ -486,8 +487,9 @@
     }
   }
   function paintDrafts(){
-    els.world.querySelectorAll('.draft-dot').forEach(n=>n.remove());
+    els.world.querySelectorAll('.draft-dot,.draft-sticker').forEach(n=>n.remove());
     if(!PJ||activeRoom()?.kind!=='canvas')return;
+    const stacks=new Map();
     readDraft().notes.forEach((n,i)=>{
       if(n.roomId!==activeRoom().id)return;
       const item=n.itemId&&itemById(n.itemId);
@@ -496,6 +498,13 @@
       el.style.left=(b?b.x+b.w*(n.region?.x??0):n.x)+'px';
       el.style.top=(b?b.y+b.h*(n.region?.y??0):n.y)+'px';
       els.world.append(el);
+      if(b){
+        const count=stacks.get(item.id)??activeRoom().marks.filter(m=>m.anchor?.itemId===item.id).length;
+        const sticker=document.createElement('div');sticker.className='draft-sticker';
+        sticker.textContent=(i+1)+' · '+n.text;
+        sticker.style.left=(b.x+b.w+18)+'px';sticker.style.top=(b.y+114*count)+'px';
+        stacks.set(item.id,count+1);els.world.append(sticker);
+      }
     });
   }
   function renderItems(r) {
@@ -751,7 +760,7 @@
       clearDraft:()=>{localStorage.removeItem(draftKey());paintDrafts();refreshReview()},
       context:()=>PJ&&S&&activeRoom()?.kind==='canvas'?{
         project:PJ.id,name:PJ.name+' / '+activeRoom().name,room:activeRoom().id,
-        selected:activeRoom().items.filter(it=>!it.deleted&&sel.has(it.id)),reviews:S.reviews||[],labels
+        rev:S.meta.rev,count:activeRoom().items.filter(i=>!i.deleted).length,selected:activeRoom().items.filter(it=>!it.deleted&&sel.has(it.id)),reviews:S.reviews||[],labels
       }:null
     });
   }else{

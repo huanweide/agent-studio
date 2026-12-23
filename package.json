@@ -17,7 +17,7 @@
     "metrics": "node agent.mjs metrics",
     "verify": "node scripts/verify.mjs",
     "verify:ci": "node scripts/verify.mjs --ci",
-    "check": "node scripts/lint.mjs && node scripts/verify.mjs --ci",
+    "check": "node scripts/lint.mjs && node scripts/dock-guard-test.mjs && node scripts/verify.mjs --ci",
     "pack:release": "powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1"
   }
 }

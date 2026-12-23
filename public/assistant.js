@@ -13,6 +13,9 @@ window.createAssistant=function({panel,open,context,api,act,poll,review,draft,cl
     <dialog id="preferences"><form>
       <header><strong>工作室设置</strong><button type="button" id="close-settings">关闭</button></header>
       <h3>模型与连接</h3>
+      <label>Gemini API Key<input type="password" autocomplete="off" id="key-input" placeholder="输入新密钥，不回显旧值"></label>
+      <p>验证会向 Google 发送短请求，成功后替换本机用户级 GEMINI_API_KEY，其他使用该变量的程序也会受影响。</p>
+      <button type="button" id="key-save">验证并保存密钥</button><output id="key-state"></output>
       <label>对话与原型模型<select name="model"><option value="gemini-flash-latest">Google · Flash</option><option value="gemini-flash-lite-latest">Google · Flash Lite</option></select></label>
       <p>密钥来自 Windows 用户环境变量 GEMINI_API_KEY。测试会发送一条短请求并消耗额度。</p>
       <button type="button" id="test-model">测试连接</button> <output></output>
@@ -52,11 +55,11 @@ window.createAssistant=function({panel,open,context,api,act,poll,review,draft,cl
   panel.onkeydown=e=>e.stopPropagation();
   $('settings').onclick=()=>{
     for(const k in settings)if(form.elements[k])form.elements[k][k==='confirm'?'checked':'value']=settings[k];
-    form.querySelector('output').textContent='';prefs.showModal();
+    form.querySelector('output:not(#key-state)').textContent='';prefs.showModal();
   };
   $('close-settings').onclick=()=>prefs.close();
   $('test-model').onclick=async e=>{
-    const out=form.querySelector('output'),btn=e.target;
+    const out=form.querySelector('output:not(#key-state)'),btn=e.target;
     btn.disabled=true;out.textContent='连接中…';
     try{await request('test',{model:form.elements.model.value});out.textContent='已收到模型回复'}
     catch(err){out.textContent=err.message}finally{btn.disabled=false}
@@ -76,6 +79,7 @@ window.createAssistant=function({panel,open,context,api,act,poll,review,draft,cl
     if(marks)button(list,'附带批注 ×',()=>{marks=false;controls()});
   }
   function draw(){
+    syncDock();
     const c=context(),job=mode.value==='job';
     controls();
     const signature=JSON.stringify([job,project,data.thread?.id,data.thread?.messages.map(m=>[m.id,m.status,m.published]),c.reviews.map(r=>[r.id,r.status,r.failure])]);
@@ -187,9 +191,111 @@ window.createAssistant=function({panel,open,context,api,act,poll,review,draft,cl
       if(project===pid){if(input.value===raw){input.value='';input.oninput()}refs=[];marks=false}
     }catch(e){msg(e.message)}finally{loading=false;input.readOnly=false;stamp='';if(context())draw()}
   };
+  const dock=document.createElement('section');
+  dock.id='robot-dock';
+  dock.innerHTML='<div id="dock-result" role="status"></div><div class="dock-row"><button id="dock-settings" title="模型设置">设置</button><input id="dock-text" autocomplete="off" placeholder="问助手，或输入「整理一下面板」"><button id="dock-run">发送</button><button id="dock-close" aria-label="关闭底栏助手">×</button></div>';
+  const trigger=document.createElement('button');
+  trigger.id='dock-btn';trigger.textContent='✦ 助手';
+  document.querySelector('#toolbar').append(trigger);
+  document.querySelector('#main').append(dock);
+  dock.hidden=true;
+  const result=dock.querySelector('#dock-result'),box=dock.querySelector('input'),run=dock.querySelector('#dock-run');
+  let tracking=null,dockProject='';
+  function openDock(){
+    dock.hidden=false;
+    if(innerWidth<1100)toggle(false);
+    box.focus();
+  }
+  trigger.onclick=()=>dock.hidden?openDock():dock.hidden=true;
+  dock.querySelector('#dock-close').onclick=()=>dock.hidden=true;
+  dock.querySelector('#dock-settings').onclick=()=>{toggle(true);$('settings').click()};
+  dock.onkeydown=e=>{
+    e.stopPropagation();
+    if(e.key==='Escape')dock.hidden=true;
+    if(e.key==='Enter'&&!e.isComposing&&e.target===box){e.preventDefault();run.click()}
+  };
+  function syncDock(){
+    if(!visible||project!==dockProject){dock.hidden=true;tracking=null;dockProject=project;box.value='';result.replaceChildren()}
+    if(!tracking)return;
+    const m=data.thread?.messages.find(m=>m.id===tracking);
+    if(!m||m.status==='running')return;
+    tracking=null;
+    result.textContent=m.answer||m.error||'已停止';
+    if(m.status==='done'&&!m.published){
+      const publish=async replace=>{
+        if(replace&&!confirm('更新原型并保留旧版？'))return;
+        const pid=project;
+        const response=await request('publish',{id:m.id,replace});
+        if(project!==pid)return;
+        const itemId=response.thread.messages.find(row=>row.id===m.id).published;
+        await act('view.focus',{itemId});result.textContent='已放到画布';
+        await load();
+      };
+      button(result,'放到画布',()=>publish(false));
+      if(m.html&&m.refs.filter(r=>r.asset).length===1)button(result,'更新原卡',()=>publish(true));
+    }
+  }
+  run.onclick=async()=>{
+    const text=box.value.trim(),c=context();
+    if(!text||!c||loading)return;
+    const edit=text.match(/^(?:请|帮我)?(?:将|把)?(?:选中的?)?(?:便签|文字|内容)(?:修改为|改成|改为)[：:\s]*(.+)$/);
+    if(edit){
+      const item=c.selected[0];
+      if(c.selected.length!==1||item.kind!=='note'){result.textContent='请先选中一张便签';return}
+      result.textContent='将「'+item.title+'」改为：'+edit[1];
+      button(result,'确认修改',async()=>{
+        if(context()?.project!==c.project||context()?.room!==c.room||box.value.trim()!==text){result.textContent='目标已变化，请重新发送';return}
+        const done=await act('item.update',{id:item.id,expectedText:item.text,text:edit[1]});
+        result.textContent=done?'已更新原便签':'修改失败，请重新核对便签';
+        if(done)box.value='';
+      }).id='dock-edit';
+      return;
+    }
+    if(/^(请|帮我|麻烦|请帮我|把|帮我把)?(整理|排列|排版|对齐|布局|重新排|面板|画布|卡片|当前面板|当前画布)/.test(text)&&/(整理|排列|排版|布局|重新排)/.test(text)){
+      const layout=/网格|矩阵/.test(text)?'grid':/流程|连线/.test(text)?'flow':/分区|分类/.test(text)?'sections':'auto';
+      const title={grid:'网格',flow:'流程',sections:'分区',auto:'自动'}[layout];
+      result.textContent='将按'+title+'布局重新排列当前面板的 '+c.count+' 张卡片，保留内容。';
+      button(result,'确认整理',async()=>{
+        if(context()?.project!==c.project||context()?.room!==c.room||box.value.trim()!==text){result.textContent='内容已变化，请重新发送';return}
+        try{
+          await request('arrange',{room:c.room,count:c.count,rev:c.rev,layout});
+          if(context()?.project!==c.project||context()?.room!==c.room)return;
+          await act('view.fit',{roomId:c.room});await poll(true);
+          result.textContent='已整理 '+c.count+' 张卡片 · '+title+'布局';box.value='';
+        }catch(e){result.textContent=e.message}
+      }).id='dock-apply';
+      return;
+    }
+    if(data.thread?.messages.at(-1)?.status==='running'){result.textContent='正在生成，请等待或在侧栏停止';return}
+    if(!data.threads)return;
+    const before=data.thread?.messages.at(-1)?.id;
+    const prior={mode:mode.value,text:input.value,refs,marks};
+    mode.value=/原型|网页|页面|HTML|修改.*卡片/i.test(text)||c.selected.some(it=>it.previewMode==='html')&&/改|调整|换|添加|删除/.test(text)?'prototype':'chat';
+    refs=c.selected.slice(0,6).map(i=>({id:i.id,title:i.title||i.kind,asset:i.asset,rev:i.assetRev}));
+    marks=false;input.value=text;run.disabled=true;
+    try{
+      await send.onclick();
+      if(c.project!==project)return;
+      const m=data.thread?.messages.at(-1);
+      if(m&&m.id!==before){tracking=m.id;result.textContent='正在生成…';box.value='';syncDock()}
+      else result.textContent=$('cp-info').textContent||'未发送';
+    }finally{
+      run.disabled=false;
+      if(c.project===project){mode.value=prior.mode;refs=prior.refs;marks=prior.marks;input.value=prior.text;input.oninput();draw()}
+    }
+  };
+  $('key-save').onclick=async()=>{
+    const key=$('key-input').value.trim();$('key-input').value='';
+    const out=$('key-state');out.textContent='正在验证…';$('key-save').disabled=true;
+    try{await request('save-key',{key,model:form.elements.model.value});out.textContent='已验证并保存到 Windows 用户环境'}
+    catch(e){out.textContent=e.message}
+    finally{$('key-save').disabled=false}
+  };
+  prefs.addEventListener('close',()=>{$('key-input').value=''});
+
   return ()=>{
     const c=context();visible=!!c;layout();
-    if(!c){clearTimeout(timer);seq++;project='';return}
+    if(!c){syncDock();clearTimeout(timer);seq++;project='';return}
     $('cp-project').textContent=c.name;
     if(project!==c.project){
       project=c.project;data={};refs=[];marks=false;msg('');mode.value='chat';

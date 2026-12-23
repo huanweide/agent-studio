@@ -1,3 +1,5 @@
+import {arrange,verifyDockArrangement} from './lib/dock.mjs';
+import {askGemini} from './lib/gemini.mjs';
 import {assistant} from './lib/assistant.mjs';
 const sidebarMode=process.env.STUDIO_SIDEBAR==='1';
 const assistantRequest=assistant({loadProject,invoke,pFiles});
@@ -607,6 +609,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (!hit) fail(404, '找不到卡片：' + args.id);
       const { room: r, item: it } = hit;
       if (it.deleted) fail(400, '卡片已删除，先 item.restore');
+      if(args.expectedText!==undefined&&it.text!==args.expectedText)fail(409,'便签已变化，请重新核对');
       for (const k of ['title', 'caption', 'color', 'role']) if (args[k] !== undefined) it[k] = String(args[k]);
       if (args.text !== undefined) it.text = normText(args.text);
       if (args.summary !== undefined) it.summary = String(args.summary).slice(0, 600);
@@ -794,6 +797,9 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       break;
     }
     case 'canvas.arrange': {
+      if(args.expectedRev!==undefined||args.expectedCount!==undefined){
+        try{verifyDockArrangement(st,args)}catch(e){fail(409,e.message)}
+      }
       const r = pickRoom(ctx, args, 'canvas');
       const live = r.items.filter((i) => !i.deleted);
       if (!live.length) fail(400, '画布上没有卡片可排');
@@ -1782,7 +1788,22 @@ const server = http.createServer(async (req, res) => {
       const host='127.0.0.1:'+PORT;
       if(req.headers.host!==host||req.headers.origin!=='http://'+host||req.headers['x-studio-request']!=='assistant'||req.headers['sec-fetch-site']!=='same-origin')
         return sendJson(res,403,{error:'请从本机工作室发送'});
-      try{return sendJson(res,200,await assistantRequest(await readBody(req,65536)))}
+      try{
+        const body=await readBody(req,65536);
+        if(body.action==='save-key'){
+          if(typeof body.key!=='string'||!/^AIza[\w-]{35}$/.test(body.key))return sendJson(res,400,{error:'Google API Key 格式不正确'});
+          await askGemini('Reply OK',body.model,undefined,body.key);
+          return sendJson(res,200,{ok:true});
+        }
+        if(body.action==='arrange'){
+          const ctx=loadProject(body.project);
+          let room;
+          try{room=verifyDockArrangement(ctx.state,{roomId:body.room,expectedRev:body.rev,expectedCount:body.count})}
+          catch(e){return sendJson(res,409,{error:e.message})}
+          return sendJson(res,200,await arrange(ctx.id,room.id,body.layout,PORT,body.rev,body.count));
+        }
+        return sendJson(res,200,await assistantRequest(body))
+      }
       catch(e){return sendJson(res,400,{error:e.code?'本地读写失败，请检查工作目录':e.message})}
     }
     if(p==='/api/desktop'&&req.method==='POST'){

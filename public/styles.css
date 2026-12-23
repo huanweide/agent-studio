@@ -579,3 +579,24 @@ html:not(.assistant-open) #cp-open:not([hidden]) {display:block;position:fixed;r
 .pv-head{cursor:move}
 
 #btn-open-panel { font-size:13px; white-space:nowrap; font-weight:600 }
+.draft-sticker{position:absolute;width:210px;box-sizing:border-box;padding:12px;border:1px dashed #ce7291;border-radius:10px;background:#ffedf4;color:#802749;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;z-index:32;max-height:104px;overflow:hidden}
+.card.mark .mark-text{max-height:66px;overflow:auto}
+#robot-dock{position:absolute;bottom:82px;left:50%;transform:translateX(-50%);width:min(600px,95%);background:white;border:1px solid #deded9;padding:9px;border-radius:16px;box-shadow:0 8px 36px #172f3924;z-index:42;box-sizing:border-box}
+.dock-row{display:flex;gap:6px}
+#dock-result{max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+#dock-result:not(:empty){padding:8px 10px 14px}
+#dock-text,#key-input{min-width:0;flex:1;padding:9px;border-radius:9px;border:1px solid #dadbd8;background:#fafbf9;font-size:14px}
+#dock-btn,#robot-dock button{border:0;border-radius:9px;padding:9px;color:#16483c;background:#e4f0eb;cursor:pointer;white-space:nowrap}
+#robot-dock #dock-run{background:#16483c;color:white}
+#dock-result button{margin-left:8px}
+#key-state{display:block;margin-top:7px}
+@media(max-width:900px){#toolbar{max-width:96%;overflow-x:auto}#dock-btn{position:sticky;right:0;order:-1;left:0}}
+#main{container-type:inline-size}
+@container (max-width:1120px){
+  #zoombar{bottom:78px;right:12px;height:34px}
+  #minimap-wrap{bottom:120px}
+  #robot-dock{bottom:122px}
+  #toolbar{scrollbar-width:thin}
+  #dock-btn{order:-1;position:sticky;left:0;z-index:1}
+}
+#main:has(#robot-dock:not([hidden])) #minimap-wrap{visibility:hidden}
