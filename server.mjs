@@ -300,6 +300,9 @@ function findSlot(room, w, h, anchor) {
   let x, y;
   if (anchor) {
     x = anchor.x + (anchor.w || 240) + 40; y = anchor.y;
+  } else if (live.length===1 && live[0].kind==='note' && live[0].title==='从这里开始') {
+    x=live[0].x;
+    y=live[0].y+Math.max(155,itemHeight(live[0]))+28;
   } else if (live.length) {
     const maxX = live.reduce((m, i) => Math.max(m, i.x + (i.w || 240)), 0);
     x = maxX + 40; y = Math.min(...live.map((i) => i.y));
@@ -344,7 +347,7 @@ function contentBox(room) {
 
 // ---------------------------------------------------------------- 动作总线
 function focusPreview(st,it) {
-  st.ui.selection = [it.id]; st.ui.openMarkId = null;
+  st.ui.cameraMode = "focus"; st.ui.selection = [it.id]; st.ui.openMarkId = null;
   const { w: vw, h: vh } = viewportOf(st);
   const z = clamp((st.ui.cam && st.ui.cam.z) || 1, 0.85, 1.3);
   const ih = itemHeight(it);
@@ -476,6 +479,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (Array.isArray(args.selection)) u.selection = args.selection.map(String).slice(0, 200);
       if (args.openMarkId !== undefined) u.openMarkId = args.openMarkId ? String(args.openMarkId) : null;
       if (args.cam && Number.isFinite(Number(args.cam.x)) && Number.isFinite(Number(args.cam.y)) && Number.isFinite(Number(args.cam.z))) {
+        u.cameraMode = ['fit','focus'].includes(args.cameraMode)?args.cameraMode:'manual';
         u.cam = { x: Math.round(Number(args.cam.x) * 10) / 10, y: Math.round(Number(args.cam.y) * 10) / 10, z: Math.round(Number(args.cam.z) * 1000) / 1000 };
       }
       if (args.vp && Number.isFinite(Number(args.vp.w)) && Number.isFinite(Number(args.vp.h))) {
@@ -488,7 +492,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'view.fit': {
       const r = pickRoom(ctx, {}, 'canvas');
       if (st.ui.activeRoom !== r.id) { st.ui.activeRoom = r.id; st.ui.selection = []; st.ui.openMarkId = null; }
-      st.ui.cam = fitCamTo(st, contentBox(r), 1.05);
+      st.ui.cameraMode='fit'; st.ui.cam = fitCamTo(st, contentBox(r), 1.05);
       st.ui.seq += 1;
       result = { cam: st.ui.cam, roomId: r.id };
       break;
@@ -733,7 +737,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'review.accept':
     case 'review.deliver': {
       const round=review(st,action,args,actor,fail,markStackY,(item,html)=>replacePreview(ctx,item,html));
-      if(action==='review.deliver' && round.artifact && st.ui.activeRoom===round.artifact.roomId){
+      if(action==='review.deliver' && round.artifact && st.ui.cameraMode!=='manual' && st.ui.activeRoom===round.artifact.roomId){
         focusPreview(st,findCanvasItem(st,round.artifact.itemId).item);
       }
       result={id:round.id,status:round.status,artifact:round.artifact};
@@ -1814,6 +1818,10 @@ const server = http.createServer(async (req, res) => {
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'no-store',
         });
+        if(name.endsWith('.html') && new URL(req.url,'http://localhost').searchParams.get('canvas')==='1'){
+          res.write(buf);
+          return res.end('<script>'+gestureCode+'</script>');
+        }
         res.end(buf);
       });
     }

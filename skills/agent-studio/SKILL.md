@@ -98,3 +98,4 @@ description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共�
 - 用 studio_invoke 传 project、action、args。当前会话自行保存唯一 session，禁止复制其他会话的标识。review.claim 传 id、session。discussing 只发 review.propose，带 id、session、text 后等待。
 - 本人批准后原会话再次 review.claim，确认 executing。原型更新用 review.deliver 的 id、session、text、preview:{itemId,html}，仅限本轮批注的本地 HTML 原卡。不要预先 item.update。冲突先复查版本。无 preview 为文字回执。
 - 检查反馈中的 artifact 与实际页面，等待本人 review.accept。不要替用户批准或验收。配置详见 DESKTOP.md。
+- 桌面 CLI 与 MCP 共享原卡版本校验。CLI 更新需同线程、同一张本地原型且只返回一个完整 HTML 代码块。多卡拆分讨论。冲突先查新版本和实际文件，禁止盲目重试。队列无自动唤醒保证，获批后由原会话再次领取。

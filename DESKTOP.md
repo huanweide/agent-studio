@@ -21,3 +21,11 @@ Windows 安装 Node.js 20 或更新版和 Edge，下载仓库并解压。双击 
 ## 验证
 
 运行 npm run check、node scripts/review-test.mjs、node scripts/assistant-test.mjs。已安装 playwright-core 和 Edge 的电脑可运行 npm run verify -- --review-edge。该测试使用临时数据、本机 18851 端口、真实浏览器与 MCP，脚本模拟双方操作，不调用模型。原 npm run verify 依赖预置示例项目。
+
+## 继续原卡与恢复
+
+桌面 CLI 与 MCP 共用 review.deliver 的原卡校验。内置 CLI 对同一张本地 HTML 卡的多条批注只更新一次，讨论和执行须使用同一个线程。涉及多张卡或混合画布批注时，请按目标拆分提交。原型更新只接受一份完整 HTML。未定位原型的新任务仍可新增预览。MCP 客户端须明确指定 preview.itemId。
+
+提交后显示待领取。外部会话需自行连接并读取 studio_feedback。讨论方案获批后，请原会话再次领取。未收到回执时先核对任务状态、实际文件与卡片历史，避免重复执行。执行期间版本变化会拒绝覆盖，CLI 返回原授权状态并记录失败。核对新稿后重新批注，不要对冲突轮次直接重试。若原会话已不可用，请重新发起讨论，不要借用旧标识。
+
+未指定位置的首张卡默认排在引导便签下方。全板与聚焦随窗口尺寸调整，手动平移或缩放后保持视角，点「适应」恢复。旧存档中来源未知的视角按手动处理。项目、评审和助手可从画布直接打开。验证用 node scripts/resize-test.mjs，需要 Edge、playwright-core 和空闲的本机 18855 端口。

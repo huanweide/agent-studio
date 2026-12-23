@@ -96,3 +96,53 @@ assert.throws(()=>run('review.deliver',{...stale,preview:{itemId:item.id,html:'<
 assert.equal(item.asset,latest);
 assert.equal(ctx.state.reviews.at(-1).status,'executing');
 console.log('Stale preview protected');
+const fixture = (id,targets) => {
+  run('review.submit',{id,intent:'discuss',notes:targets.map(t=>({roomId:r.id,itemId:t.id,asset:t.asset,text:'修改原卡'}))});
+};
+const htmlReply = '<html><button>OK</button></html>';
+const local=bridge(null,invoke,()=>{},async(prompt,resume,root,write)=>{
+  assert.equal(resume,thread);
+  return {thread,answer:write?['~~~html',htmlReply,'~~~'].join('\n').replaceAll('~',String.fromCharCode(96)):'只改这一项'};
+});
+async function approve(id,targets){
+  fixture(id,targets);
+  await local.dispatch(ctx,id,false);
+  assert.equal(ctx.state.reviews.at(-1).status,'proposed');
+  run('review.approve',{id});
+}
+await approve('one-card',[item,item]);
+const count=r.items.length;
+await local.dispatch(ctx,'one-card',true);
+assert.equal(r.items.length,count);
+assert.equal(ctx.state.reviews.at(-1).artifact.itemId,item.id);
+await assert.rejects(local.dispatch(ctx,'one-card',true));
+await approve('expired',[item]);
+run('item.update',{id:item.id,html:'<p>latest</p>'});
+const unchanged=item.asset;
+await assert.rejects(local.dispatch(ctx,'expired',true));
+assert.equal(item.asset,unchanged);
+run('item.add',{roomId:r.id,kind:'preview',html:'<p>second</p>'});
+const second=r.items.at(-1);
+await approve('ambiguous',[item,second]);
+await assert.rejects(local.dispatch(ctx,'ambiguous',true));
+assert.equal(r.items.length,count+1);
+await approve('thread-mismatch',[item]);
+const wrong=bridge(null,invoke,()=>{},async()=>({thread:'different',answer:'wrong'}));
+await assert.rejects(wrong.dispatch(ctx,'thread-mismatch',true));
+assert.equal(ctx.state.codexThread,thread);
+console.log('CLI bridge single target, replay, stale, ambiguous, wrong thread PASS (mock runner)');
+await approve('multiple-blocks',[item]);
+const block=['~~~html',htmlReply,'~~~'].join('\n').replaceAll('~',String.fromCharCode(96));
+const multiple=bridge(null,invoke,()=>{},async()=>({thread,answer:block+'\n'+block}));
+await assert.rejects(multiple.dispatch(ctx,'multiple-blocks',true),/一份完整/);
+assert.equal(item.asset,unchanged);
+await approve('race',[item]);
+const racing=bridge(null,invoke,()=>{},async()=>{
+  run('item.update',{id:item.id,html:'<p>new edit during run</p>'});
+  return {thread,answer:block};
+});
+await assert.rejects(racing.dispatch(ctx,'race',true),/变化/);
+assert.equal(fs.readFileSync(path.join(ctx.dir,'assets',item.assetFile),'utf8'),'<p>new edit during run</p>');
+assert.equal(ctx.state.reviews.at(-1).status,'approved');
+assert.equal(r.items.length,count+1);
+console.log('Concurrent edit and multiple HTML blocks rejected (mock runner)');

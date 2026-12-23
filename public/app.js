@@ -15,6 +15,7 @@
   let STUDIO = null;          // { studio, projects:[summary] }
   let TPL = { templates: [], roomKinds: [] };
   let PJ = null, S = null;
+  let cameraMode='fit';
   let cam = { x: 0, y: 0, z: 1 }, camReady = false;
   let sel = new Set(), selEdge = null, tool = 'select';
   const storedPanel = (() => { try { return localStorage.getItem('studio.panel'); } catch { return null; } })();
@@ -145,6 +146,10 @@
   }
   function scheduleUiSet(patch){
     if(!PJ)return;
+    if(patch.cam){
+      cameraMode=patch.cameraMode||'manual';
+      patch.cameraMode=cameraMode;
+    }
     const pid=PJ.id,entry=pendingViews.get(pid)||{patch:{}};
     Object.assign(entry.patch,structuredClone(patch));
     clearTimeout(entry.timer);entry.timer=setTimeout(()=>flushView(pid),220);
@@ -157,6 +162,7 @@
   }
   function applyUiFromState() {
     const u = S.ui;
+    cameraMode=u.cam ? u.cameraMode||'manual' : 'fit';
     tool = u.tool || 'select';
     sel = new Set((u.selection || []).filter((id) => itemById(id)));
     if (u.cam && Number.isFinite(u.cam.x)) { cam = { x: u.cam.x, y: u.cam.y, z: u.cam.z }; camReady = true; }
@@ -317,17 +323,17 @@
     const x = Math.min(...xs), y = Math.min(...ys);
     return { x, y, w: Math.max(320, Math.max(...xe) - x), h: Math.max(240, Math.max(...ye) - y) };
   }
-  function fitBoxLocal(box, maxZ = 1.05) {
+  function fitBoxLocal(box, maxZ = 1.05, mode='focus') {
     const sw = els.stage.clientWidth || 1200, sh = els.stage.clientHeight || 800;
-    const padL = 24, padR = 24, padT = 70, padB = 96;
+    const padL = 20, padR = 20, padT = sw<600?110:70, padB = sw<600?130:104;
     const aw = Math.max(120, sw - padL - padR), ah = Math.max(120, sh - padT - padB);
     const z = clamp(Math.min(aw / Math.max(1, box.w), ah / Math.max(1, box.h)), 0.12, maxZ);
     cam = { z, x: padL + (aw - box.w * z) / 2 - box.x * z, y: padT + (ah - box.h * z) / 2 - box.y * z };
-    camReady = true; applyCam(); scheduleUiSet({ cam });
+    camReady = true; applyCam(); scheduleUiSet({ cam, cameraMode:mode });
   }
   function fitViewLocal() {
     const r = activeRoom(); if (!r || r.kind !== 'canvas') return;
-    fitBoxLocal(contentBoxLocal(r));
+    fitBoxLocal(contentBoxLocal(r),1.05,'fit');
   }
   function zoomAt(sx, sy, factor) {
     const r = stageRect();
@@ -1226,6 +1232,7 @@
       sel = new Set(); selEdge = null; connectFrom = null; interactiveItemId = null; popId = null; popAt = null; agentPopId = null; lbItem = null; deskDraft = '';
       els.items.innerHTML = ''; els.edges.innerHTML = ''; els.zones.innerHTML = '';
       closePopoverLocal(); hideComposer(); closeAgentPop(); closeLightbox(); closeDrawer();
+      cameraMode=S.ui.cam ? S.ui.cameraMode||'manual' : 'fit';
       tool = S.ui.tool || 'select';
       if (S.ui.cam && Number.isFinite(S.ui.cam.x)) { cam = { x: S.ui.cam.x, y: S.ui.cam.y, z: S.ui.cam.z }; camReady = true; } else camReady = false;
       localStorage.setItem('studio.pid', pid);
@@ -1869,7 +1876,25 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       }
     });
     window.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; els.stage.classList.remove('pan-key'); if (!pan) els.stage.classList.remove('grabbing'); } });
-    window.addEventListener('resize', () => { applyCam(); sendVp(); });
+    const compact=matchMedia('(max-width:720px)');
+    compact.addEventListener('change',()=>{
+      panelOpen=!compact.matches && localStorage.getItem('studio.panel')!=='0';
+      document.body.classList.toggle('panel-closed',!panelOpen);
+      const root=document.documentElement;
+      if(compact.matches){
+        root.dataset.restoreAssistant=String(root.classList.contains('assistant-open'));
+        root.classList.remove('assistant-open');
+      }else if(root.dataset.restoreAssistant==='true')root.classList.add('assistant-open');
+    });
+    new ResizeObserver(()=>{
+      if(!PJ||!els.stage.clientWidth||activeRoom()?.kind!=='canvas')return;
+      sendVp();
+      if(pan||drag||mmDrag||cameraMode==='manual')return;
+      if(cameraMode==='focus'){
+        const items=[...sel].map(itemById).filter(i=>i&&!i.deleted);
+        if(items.length)fitBoxLocal(contentBoxLocal({items,marks:[]}),1.05);
+      }else fitViewLocal();
+    }).observe(els.stage);
     // 输入跟踪
     document.addEventListener('input', (e) => { if (e.target && e.target.id === 'doc-input') deskDraft = e.target.value; });
     // 点击委托

@@ -577,3 +577,5 @@ html:not(.assistant-open) #cp-open:not([hidden]) {display:block;position:fixed;r
 #stage.pan-key iframe,#stage.grabbing iframe,#stage.object-drag iframe,#stage:not([data-tool="select"]) iframe{pointer-events:none}
 #stage.pan-key{cursor:grab}
 .pv-head{cursor:move}
+
+#btn-open-panel { font-size:13px; white-space:nowrap; font-weight:600 }
