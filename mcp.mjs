@@ -11,8 +11,8 @@ const TOOLS = [
   { name: 'studio_create_project', description: 'Create a new project. template: canvas / review / desk / flow / studio (work+learn) / study (learn only).', inputSchema: { type: 'object', properties: { name: { type: 'string' }, template: { type: 'string' }, description: { type: 'string' } }, required: ['name'] } },
   { name: 'studio_state', description: 'Read full project state (rooms / items / marks / docs / flow / roster / ui). Accepts project id or partial name.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_ui', description: 'Read machine-readable screen manifest: active room, camera, selection, room summaries (work/learn), and available controls.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
-  { name: 'studio_invoke', description: 'Invoke an action as an Agent (supports preview html/url, svg mindmaps, room.create section:work|learn, doc.create/append, flow.check, canvas.arrange, etc.). Returns exact URLs & file paths; human-only actions return 403.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, action: { type: 'string' }, args: { type: 'object' }, author: { type: 'string' } }, required: ['project', 'action'] } },
-  { name: 'studio_feedback', description: 'Fetch structured human feedback: kept items, rejected items, open mark threads, and actionable summary.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
+  { name: 'studio_invoke', description: 'Use the same session for review.claim, review.propose and, after approval and reclaim, review.deliver {id,session,text,preview?:{itemId,html}}. Only reviewed local HTML cards can be replaced. Invoke an action as an Agent (supports preview html/url, svg mindmaps, room.create section:work|learn, doc.create/append, flow.check, canvas.arrange, etc.). Returns exact URLs & file paths; human-only actions return 403.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, action: { type: 'string' }, args: { type: 'object' }, author: { type: 'string' } }, required: ['project', 'action'] } },
+  { name: 'studio_feedback', description: 'Read reviews first. Claim submitted/approved via review.claim with id and unique session. discussing means propose ONLY and wait for human approval. Fetch structured human feedback: kept items, rejected items, open mark threads, and actionable summary.', inputSchema: { type: 'object', properties: { waitSeconds: {type:'integer',minimum:0,maximum:20}, project: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_brief', description: 'Generate a Markdown handoff brief covering Work outputs, Learn architecture/notes, and open todos for other agents.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_open', description: 'Focus a project, room, doc, or card for the user; set openView=true for standalone view link, launchBrowser=true to open OS browser.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, roomId: { type: 'string' }, itemId: { type: 'string' }, docId: { type: 'string' }, openView: { type: 'boolean' }, launchBrowser: { type: 'boolean' }, message: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_export', description: 'Export project SPEC-OUT Markdown (overview, rooms, outputs, mark ledger, open issues, recent events).', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
@@ -76,7 +76,13 @@ async function call(name, a = {}) {
     }
     case 'studio_feedback': {
       const p = await resolve(a.project);
-      const j = await http('GET', `/api/projects/${p.id}/feedback`);
+      const until=Date.now()+Math.min(20,Math.max(0,Number(a.waitSeconds)||0))*1000;
+      let j;
+      for(;;){
+        j=await http('GET','/api/projects/'+p.id+'/feedback');
+        if(Date.now()>=until||j.reviews?.some(r=>['submitted','approved'].includes(r.status)))break;
+        await new Promise(resolve=>setTimeout(resolve,750));
+      }
       return JSON.stringify(j, null, 2);
     }
     case 'studio_brief': {

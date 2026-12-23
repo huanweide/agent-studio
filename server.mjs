@@ -1,5 +1,10 @@
+import {assistant} from './lib/assistant.mjs';
+const sidebarMode=process.env.STUDIO_SIDEBAR==='1';
+const assistantRequest=assistant({loadProject,invoke,pFiles});
 // agent工作室 · 本地服务（零依赖，Node 18+）
 // 职责：静态页面 + 项目目录存储 + 统一动作总线 invoke() + 机器可读 UI 清单 + SPEC-OUT 导出 + 内置演示 Agent
+import {review} from './lib/reviews.mjs';
+import {bridge} from './lib/codex.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,11 +26,12 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const VERSION = '1.1.0';
 function computeUiHash() {
   const h = crypto.createHash('sha256');
-  for (const f of ['index.html', 'styles.css', 'render-md.js', 'app.js']) {
+  for (const f of ['index.html', 'styles.css', 'render-md.js', 'assistant.js', 'preview-gestures.js', 'app.js']) {
     try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* ignore */ }
   }
   return h.digest('hex').slice(0, 10);
 }
+const gestureCode=fs.readFileSync(path.join(PUBLIC_DIR,'preview-gestures.js'),'utf8');
 const UI_HASH = computeUiHash();
 
 ensureDirs();
@@ -337,6 +343,27 @@ function contentBox(room) {
 }
 
 // ---------------------------------------------------------------- 动作总线
+function focusPreview(st,it) {
+  st.ui.selection = [it.id]; st.ui.openMarkId = null;
+  const { w: vw, h: vh } = viewportOf(st);
+  const z = clamp((st.ui.cam && st.ui.cam.z) || 1, 0.85, 1.3);
+  const ih = itemHeight(it);
+  st.ui.cam = { z: Math.round(z * 1000) / 1000, x: Math.round(vw / 2 - (it.x + (it.w || 240) / 2) * z), y: Math.round(vh / 2 - (it.y + ih / 2) * z) };
+  st.ui.seq += 1;
+}
+
+function replacePreview(ctx,it,html) {
+  const htmlStr = String(html);
+  if (Buffer.byteLength(htmlStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
+  const fn = 'pv_'+it.id+'_'+crypto.randomUUID()+'.html';
+  fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
+  fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), htmlStr, 'utf8');
+  if(it.assetFile && it.asset) (it.versions??=[]).push({asset:it.asset,assetFile:it.assetFile,archivedAt:nowIso()});
+  delete it.url;
+  it.previewMode = 'html'; it.assetFile = fn; it.asset = `/p/${ctx.id}/raw/${fn}`;
+  it.assetRev = (it.assetRev || 0) + 1;
+}
+
 function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio.owner }) {
   const ctx = loadProject(pid);
   const st = ctx.state;
@@ -471,12 +498,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (!hit || hit.item.deleted) fail(404, '找不到卡片：' + args.itemId);
       const { room: r, item: it } = hit;
       if (st.ui.activeRoom !== r.id) { st.ui.activeRoom = r.id; st.ui.cam = null; }
-      st.ui.selection = [it.id]; st.ui.openMarkId = null;
-      const { w: vw, h: vh } = viewportOf(st);
-      const z = clamp((st.ui.cam && st.ui.cam.z) || 1, 0.85, 1.3);
-      const ih = itemHeight(it);
-      st.ui.cam = { z: Math.round(z * 1000) / 1000, x: Math.round(vw / 2 - (it.x + (it.w || 240) / 2) * z), y: Math.round(vh / 2 - (it.y + ih / 2) * z) };
-      st.ui.seq += 1;
+      focusPreview(st,it);
       result = { roomId: r.id, itemId: it.id, cam: st.ui.cam };
       break;
     }
@@ -591,13 +613,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         it.previewMode = 'url'; it.url = uStr; it.assetRev = (it.assetRev || 0) + 1;
       }
       if (args.html !== undefined && it.kind === 'preview') {
-        const htmlStr = String(args.html);
-        if (Buffer.byteLength(htmlStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
-        const fn = it.assetFile || `pv_${it.id}.html`;
-        fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-        fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), htmlStr, 'utf8');
-        it.previewMode = 'html'; it.assetFile = fn; it.asset = `/p/${ctx.id}/raw/${fn}`;
-        it.assetRev = (it.assetRev || 0) + 1;
+        replacePreview(ctx,it,args.html);
       }
       if (args.svg !== undefined && it.kind === 'svg') {
         const svgStr = String(args.svg);
@@ -708,6 +724,20 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const removed = r.zones.splice(idx, 1)[0];
       say(`删除分区「${removed.name}」`, removed.id, r);
       result = { removed: removed.id };
+      break;
+    }
+    case 'review.submit':
+    case 'review.claim':
+    case 'review.propose':
+    case 'review.approve':
+    case 'review.accept':
+    case 'review.deliver': {
+      const round=review(st,action,args,actor,fail,markStackY,(item,html)=>replacePreview(ctx,item,html));
+      if(action==='review.deliver' && round.artifact && st.ui.activeRoom===round.artifact.roomId){
+        focusPreview(st,findCanvasItem(st,round.artifact.itemId).item);
+      }
+      result={id:round.id,status:round.status,artifact:round.artifact};
+      say(action+' · '+round.notes.length+' 条');
       break;
     }
     case 'mark.create': {
@@ -1453,7 +1483,7 @@ function buildFeedback(ctx) {
     for (const m of r.marks.filter((x) => x.status === 'open')) {
       const it = m.anchor && m.anchor.itemId ? live.find((i) => i.id === m.anchor.itemId) : null;
       openMarks.push({
-        id: m.id, roomId: r.id, roomName: r.name, section: r.section || 'work',
+        id: m.id, reviewId:m.reviewId, roomId: r.id, roomName: r.name, section: r.section || 'work',
         text: m.text, author: m.authorName, createdAt: m.createdAt,
         replies: m.replies,
         anchorItem: it ? itemBrief(r, it) : null,
@@ -1465,6 +1495,7 @@ function buildFeedback(ctx) {
     }
   }
   const lines = [];
+  for(const r of st.reviews||[]) lines.push("评审 "+r.id+" "+r.status+" · "+(r.intent==="discuss"&&!["approved","executing","delivered","accepted"].includes(r.status)?"仅讨论，禁止执行":"按领取状态处理"));
   if (kept.length) lines.push(`已保留 ${kept.length} 项：${kept.map((x) => `「${x.title || x.caption || x.id}」${x.summary ? '(' + x.summary + ')' : ''}`).join('；')}`);
   if (rejected.length) lines.push(`已否决 ${rejected.length} 项：${rejected.map((x) => `「${x.title || x.caption || x.id}」`).join('；')}`);
   if (openMarks.length) {
@@ -1477,7 +1508,7 @@ function buildFeedback(ctx) {
   if (!lines.length) lines.push('目前没有保留/否决标记，也没有未处理批注。');
   return {
     project: { id: ctx.id, name: p.name, template: p.template, description: p.description },
-    kept, rejected, openMarks, lineage,
+    reviews: st.reviews || [], kept, rejected, openMarks, lineage,
     actionableSummary: lines.join('\n'),
   };
 }
@@ -1704,9 +1735,10 @@ function sendFile(res, file, req) {
 function sendIndexHtml(res) {
   fs.readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8', (err, html) => {
     if (err) return sendJson(res, 404, { error: 'index.html 不存在' });
-    const bust = html
+    const bust = html.replace('<body ',sidebarMode?'<body data-mcp="1" ':'<body ')
       .replace('href="/styles.css"', `href="/styles.css?v=${UI_HASH}"`)
       .replace('src="/render-md.js"', `src="/render-md.js?v=${UI_HASH}"`)
+      .replace('src="/assistant.js"', `src="/assistant.js?v=${UI_HASH}"`)
       .replace('src="/app.js"', `src="/app.js?v=${UI_HASH}"`);
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -1729,6 +1761,8 @@ function readBody(req, limit = 16 * 1024 * 1024) {
   });
 }
 
+const desktopRoot=process.env.STUDIO_CODEX_ROOT?fs.realpathSync(process.env.STUDIO_CODEX_ROOT):null;
+const desktop=bridge(desktopRoot,invoke,saveCtx);
 const server = http.createServer(async (req, res) => {
   const startNs = process.hrtime.bigint();
   const u = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
@@ -1740,9 +1774,27 @@ const server = http.createServer(async (req, res) => {
     if (p !== '/api/metrics') recordRequestMetric(req.method, p, res.statusCode, durMs, lastErrMsg);
   });
   try {
+    if(sidebarMode&&p==='/api/assistant'&&req.method==='POST'){
+      const host='127.0.0.1:'+PORT;
+      if(req.headers.host!==host||req.headers.origin!=='http://'+host||req.headers['x-studio-request']!=='assistant'||req.headers['sec-fetch-site']!=='same-origin')
+        return sendJson(res,403,{error:'请从本机工作室发送'});
+      try{return sendJson(res,200,await assistantRequest(await readBody(req,65536)))}
+      catch(e){return sendJson(res,400,{error:e.code?'本地读写失败，请检查工作目录':e.message})}
+    }
+    if(p==='/api/desktop'&&req.method==='POST'){
+      if(!['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)||req.headers.origin!=='http://'+req.headers.host||!desktop.authorized(req.headers['x-studio-key']))
+        return sendJson(res,403,{error:'请使用桌面启动脚本并输入本次配对码'});
+      const b=await readBody(req,4096);
+      if(!PROJECT_ID_RE.test(String(b.project)))return sendJson(res,400,{error:'项目无效'});
+      if(!b.id)return sendJson(res,200,{root:desktopRoot});
+      const ctx=loadProject(b.project);
+      try{await desktop.dispatch(ctx,b.id,b.write===true)}
+      catch(e){return sendJson(res,409,{error:e.message})}
+      return sendJson(res,200,{project:ctx.project,state:ctx.state});
+    }
     // ---- 静态 ----
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) return sendIndexHtml(res);
-    if (req.method === 'GET' && (p === '/app.js' || p === '/styles.css' || p === '/render-md.js')) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
+    if (req.method === 'GET' && (p === '/app.js' || p === '/assistant.js' || p === '/styles.css' || p === '/render-md.js')) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
     if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204); return res.end(); }
     let m;
     if (req.method === 'GET' && (m = p.match(/^\/p\/([a-z0-9][a-z0-9-]*)\/assets\/([A-Za-z0-9._-]+)$/))) {
@@ -1774,7 +1826,7 @@ const server = http.createServer(async (req, res) => {
     }
     // ---- API ----
     if (p === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, name: studio.name, version: VERSION, uiHash: UI_HASH, port: PORT, projects: studio.projects.length, dataDir: DATA_DIR });
+      return sendJson(res, 200, { ok: true, sidebar:sidebarMode, name: studio.name, version: VERSION, uiHash: UI_HASH, port: PORT, projects: studio.projects.length, dataDir: DATA_DIR });
     }
     if (p === '/api/metrics' && req.method === 'GET') {
       return sendJson(res, 200, buildMetricsSnapshot());
@@ -1925,6 +1977,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
+export {server,createProject,invoke,buildFeedback};
+if (process.env.STUDIO_TEST_ONLY !== '1') server.listen(PORT, HOST, () => {
+  if(sidebarMode&&!studio.projects.length)createProject({name:'我的工作台',template:'canvas'});
   console.log(`${studio.name} v${VERSION} · http://${HOST}:${PORT} · 数据目录 ${DATA_DIR} · 项目 ${studio.projects.length} 个`);
 });

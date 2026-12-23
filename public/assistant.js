@@ -1,0 +1,200 @@
+window.createAssistant=function({panel,open,context,api,act,poll,review,draft,clearDraft,resize}){
+  panel.innerHTML=`
+    <header><strong>工作助手</strong><button id="new-chat">新对话</button><button id="settings">设置</button><button id="cp-hide" aria-label="收起助手">›</button></header>
+    <small id="cp-project"></small>
+    <nav><select id="threads" aria-label="历史会话"></select><button id="jobs">任务</button><button id="reviews">评审</button></nav>
+    <section id="cp-feed" aria-live="polite"></section>
+    <footer>
+      <div id="cp-info" role="status"></div><div id="refs"></div>
+      <textarea id="cp-input" aria-label="消息" rows="3" placeholder="输入问题或制作要求…"></textarea>
+      <div><select id="mode" aria-label="工作模式"><option value="chat">对话</option><option value="prototype">制作原型</option><option value="job">委派任务</option></select><button id="attach">引用选中</button><button id="marks">批注</button><button id="cp-send">发送</button></div>
+      <small id="hint"></small>
+    </footer>
+    <dialog id="preferences"><form>
+      <header><strong>工作室设置</strong><button type="button" id="close-settings">关闭</button></header>
+      <h3>模型与连接</h3>
+      <label>对话与原型模型<select name="model"><option value="gemini-flash-latest">Google · Flash</option><option value="gemini-flash-lite-latest">Google · Flash Lite</option></select></label>
+      <p>密钥来自 Windows 用户环境变量 GEMINI_API_KEY。测试会发送一条短请求并消耗额度。</p>
+      <button type="button" id="test-model">测试连接</button> <output></output>
+      <h3>对话与隐私</h3>
+      <label>历史轮数<select name="depth"><option>2</option><option>4</option><option>8</option><option>12</option></select></label>
+      <label>发送快捷键<select name="shortcut"><option value="enter">Enter</option><option value="ctrl">Ctrl + Enter</option></select></label>
+      <label>外发前确认<input type="checkbox" name="confirm"></label>
+      <p>对话和原型请求会发往 Google，包含指定轮数的历史问答及本次附加内容。会话保存在本机项目目录。</p>
+      <h3>任务连接</h3>
+      <p>本机 MCP · studio-desktop<br>提交后等待客户端领取。批准前仅讨论，批准后原会话可执行。不会自动唤醒外部客户端。</p>
+      <button type="submit" id="save-settings">保存设置</button>
+    </form></dialog>`;
+  open.textContent='工作助手';
+  const $=id=>panel.querySelector('#'+id);
+  const feed=$('cp-feed'),input=$('cp-input'),send=$('cp-send'),mode=$('mode'),prefs=$('preferences'),form=prefs.querySelector('form');
+  const defaults={model:'gemini-flash-latest',depth:'4',confirm:true,shortcut:'enter'};
+  let settings={...defaults,...JSON.parse(localStorage.getItem('studio.preferences')||'{}')};
+  let project='',data={},refs=[],marks=false,loading=false,seq=0,timer,stamp='',visible=false;
+  const msg=t=>$('cp-info').textContent=t;
+  const key=()=> 'studio.compose:'+project+':'+(mode.value==='job'?'task':data.thread?.id||'new');
+  const request=(action,extra={})=>api('/api/assistant',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Request':'assistant'},body:JSON.stringify({project,thread:data.thread?.id,action,...extra})});
+  function button(parent,title,fn){
+    const el=document.createElement('button');el.textContent=title;parent.append(el);
+    el.onclick=async()=>{el.disabled=true;try{await fn()}catch(e){msg(e.message)}finally{el.disabled=false}};
+    return el;
+  }
+  function line(tag,text){
+    const el=document.createElement(tag);el.textContent=text;feed.append(el);return el;
+  }
+  function layout(){
+    const show=visible&&(localStorage.getItem('assistant-open')??String(innerWidth>=1050))==='true';
+    document.documentElement.classList.toggle('assistant-open',show);
+    panel.hidden=open.hidden=!visible;
+  }
+  function toggle(value){localStorage.setItem('assistant-open',value);layout();requestAnimationFrame(resize)}
+  open.onclick=()=>toggle(true);$('cp-hide').onclick=()=>toggle(false);
+  panel.onkeydown=e=>e.stopPropagation();
+  $('settings').onclick=()=>{
+    for(const k in settings)if(form.elements[k])form.elements[k][k==='confirm'?'checked':'value']=settings[k];
+    form.querySelector('output').textContent='';prefs.showModal();
+  };
+  $('close-settings').onclick=()=>prefs.close();
+  $('test-model').onclick=async e=>{
+    const out=form.querySelector('output'),btn=e.target;
+    btn.disabled=true;out.textContent='连接中…';
+    try{await request('test',{model:form.elements.model.value});out.textContent='已收到模型回复'}
+    catch(err){out.textContent=err.message}finally{btn.disabled=false}
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();settings={...Object.fromEntries(new FormData(form)),confirm:form.elements.confirm.checked};
+    localStorage.setItem('studio.preferences',JSON.stringify(settings));prefs.close();controls();
+  };
+  function controls(){
+    const job=mode.value==='job',running=data.thread?.messages.at(-1)?.status==='running';
+    send.textContent=running&&!job?'停止':'发送';send.disabled=loading||!data.threads;
+    mode.disabled=$('jobs').disabled=$('new-chat').disabled=loading;
+    $('hint').textContent=job?'先讨论，等待外部助手领取':(settings.shortcut==='ctrl'?'Ctrl + Enter':'Enter')+' 发送 · '+settings.depth+' 轮历史 · '+(settings.model.includes('lite')?'Flash Lite':'Flash');
+    $('marks').textContent='批注 '+draft().notes.length;
+    const list=$('refs');list.replaceChildren();
+    for(const ref of refs)button(list,ref.title+' ×',()=>{refs=refs.filter(r=>r!==ref);controls()});
+    if(marks)button(list,'附带批注 ×',()=>{marks=false;controls()});
+  }
+  function draw(){
+    const c=context(),job=mode.value==='job';
+    controls();
+    const signature=JSON.stringify([job,project,data.thread?.id,data.thread?.messages.map(m=>[m.id,m.status,m.published]),c.reviews.map(r=>[r.id,r.status,r.failure])]);
+    if(signature===stamp)return;
+    stamp=signature;feed.replaceChildren();
+    $('threads').disabled=job||!data.threads?.length;
+    $('threads').replaceChildren(...(data.threads||[]).map(t=>new Option(t.name+(t.status==='running'?' · 生成中':''),t.id,false,t.id===data.thread?.id)));
+    if(!$('threads').length)$('threads').add(new Option('新对话',''));
+    $('jobs').textContent=job?'返回对话':'任务 '+c.reviews.filter(r=>r.status!=='accepted').length;
+    const approvals=c.reviews.filter(r=>r.status==='proposed').length;
+    if(!job&&approvals)$('jobs').textContent='待批准 '+approvals;
+    if(job){
+      if(!c.reviews.length)line('p','输入任务并发送。外部助手领取后，方案和交付结果会显示在这里。');
+      for(const r of c.reviews){
+        line('small',c.labels[r.status]+' · '+new Date(r.createdAt).toLocaleString());
+        line('blockquote',r.notes.map(n=>n.text).join('\n'));
+        if(r.proposal)line('p',r.proposal);
+        if(r.delivery){line('small',r.artifact?'原型已更新':r.previews?.length?'已新增原型':'文字回执');line('p',r.delivery)}
+        if(r.status==='delivered')button(feed,'验收通过',async()=>{if(confirm('确认已检查本轮成果？'))await act('review.accept',{id:r.id})});
+        if(r.failure)line('p',r.failure);
+        if(r.status==='proposed')button(feed,'批准执行',async()=>{if(confirm('批准这份方案并交给原助手执行？'))await act('review.approve',{id:r.id})});
+        if(['submitted','approved'].includes(r.status))button(feed,'复制领取指令',async()=>{
+          await navigator.clipboard.writeText('请用 studio_feedback 读取项目 '+project+' 的评审 '+r.id+'。用原会话领取，讨论阶段仅回复方案，批准后执行并交付。');msg('已复制');
+        });
+      }
+    }else{
+      if(!data.thread?.messages.length){line('h3','从当前画布开始');line('p','选中便签后点「引用选中」，或切换到「制作原型」生成可交互的页面。')}
+      for(const m of data.thread?.messages||[]){
+        line('small',new Date(m.created).toLocaleString()+' · '+(m.mode==='prototype'?'原型':'对话'));
+        line('blockquote',m.text);
+        if(m.refs.length)line('small','引用 '+m.refs.map(r=>r.title+(r.rev?' v'+r.rev:'')).join('、'));
+        line('p',m.status==='running'?'正在生成…':m.status==='stopped'?'已停止':m.error||m.answer);
+        if(['failed','stopped'].includes(m.status))button(feed,'恢复到输入框',()=>{
+          if(input.value&&!confirm('替换当前草稿？'))return;
+          mode.value=m.mode;refs=m.refs;input.value=m.text;input.oninput();controls();input.focus();
+        });
+        if(m.status==='done'&&!m.published){
+          const publish=async replace=>{
+            if(replace&&!confirm('更新被引用的原型？旧版本会归档。'))return;
+            const pid=project,tid=data.thread.id;
+            const result=await request('publish',{id:m.id,replace});
+            const itemId=result.thread.messages.find(x=>x.id===m.id)?.published;
+            if(itemId&&pid===project)await act('view.focus',{itemId});
+            if(pid===project){await poll(true);if(tid===data.thread?.id)await load('read',tid)}
+          };
+          button(feed,'放到画布',()=>publish(false));
+          if(m.html&&m.refs.filter(r=>r.asset).length===1)button(feed,'更新原型',()=>publish(true));
+        }
+        if(m.published)button(feed,'定位成果',()=>act('view.focus',{itemId:m.published}));
+      }
+    }
+    feed.scrollTop=feed.scrollHeight;
+  }
+  async function load(action='read',thread=data.thread?.id,extra={}){
+    const n=++seq,old=key();
+    clearTimeout(timer);
+    try{
+      const result=await request(action,{thread,...extra});
+      if(n!==seq)return;
+      data=result;
+      if(data.thread)localStorage.setItem('thread:'+project,data.thread.id);
+      if(old!==key()||action==='new'){input.value=sessionStorage.getItem(key())||'';refs=[];marks=false}
+      draw();
+      if(data.threads.some(t=>t.status==='running'))timer=setTimeout(()=>load().catch(e=>msg(e.message)),1100);
+    }catch(e){
+      if(n===seq){msg(e.message);if(action==='read')timer=setTimeout(()=>load().catch(()=>{}),4000)}
+      throw e;
+    }
+  }
+  $('threads').onchange=e=>load('read',e.target.value).catch(()=>{});
+  $('new-chat').onclick=()=>{mode.value='chat';input.value=sessionStorage.getItem(key())||'';load('new').catch(()=>{})};
+  $('jobs').onclick=()=>{mode.value=mode.value==='job'?'chat':'job';mode.onchange()};
+  $('reviews').onclick=review;
+  mode.onchange=()=>{input.value=sessionStorage.getItem(key())||'';msg('');draw()};
+  $('attach').onclick=()=>{
+    const selected=context().selected;
+    if(!selected.length)return msg('请先选中画布上的卡片');
+    if(selected.length>6)return msg('最多选择六张卡片');
+    refs=selected.map(i=>({id:i.id,title:i.title||i.kind,asset:i.asset,rev:i.assetRev}));
+    msg('引用便签正文、原型源码，其他卡片仅附说明');controls();
+  };
+  $('marks').onclick=()=>{if(!draft().notes.length)return msg('按 C 在画布添加批注，Enter 保存');marks=!marks;controls()};
+  input.oninput=()=>sessionStorage.setItem(key(),input.value);
+  input.onkeydown=e=>{
+    if(!e.isComposing&&e.key==='Enter'&&!e.shiftKey&&(settings.shortcut==='enter'||e.ctrlKey||e.metaKey)){
+      e.preventDefault();if(send.textContent!=='停止')send.click();
+    }
+  };
+  send.onclick=async()=>{
+    const c=context(),pid=project,raw=input.value,job=mode.value==='job',last=data.thread?.messages.at(-1);
+    msg('');
+    if(!job&&last?.status==='running'){await load('stop',data.thread.id,{id:last.id}).catch(()=>{});return}
+    const d=draft(),notes=marks?d.notes:[],snapshot=JSON.stringify(d);
+    const text=[raw.trim(),...notes.map(n=>'批注 '+(n.itemId||'画布')+' '+JSON.stringify(n.region||{x:n.x,y:n.y})+' '+n.text)].filter(Boolean).join('\n');
+    if(!text)return msg('请输入内容或附带批注');
+    if(!job&&settings.confirm&&!confirm('向 Google 发送本次输入、最多 '+settings.depth+' 轮问答、'+refs.length+' 张引用卡片（含原型源码）和 '+notes.length+' 条批注？'))return;
+    loading=true;input.readOnly=true;$('threads').disabled=true;controls();
+    try{
+      if(job){
+        const batch=[...notes,...refs.map(r=>({roomId:c.room,itemId:r.id,asset:r.asset,text:'引用 '+r.title}))];
+        if(raw.trim())batch.push({roomId:c.room,text:raw.trim(),x:80,y:60});
+        if(!await act('review.submit',{id:marks?d.id:crypto.randomUUID(),notes:batch,intent:'discuss'}))return;
+        if(project===pid&&marks&&snapshot===JSON.stringify(draft()))clearDraft();
+      }else{
+        if(!data.thread){const selected=refs,withMarks=marks,oldKey=key();await load('new');if(project!==pid)return;refs=selected;marks=withMarks;input.value=raw;input.oninput();sessionStorage.removeItem(oldKey)}
+        await load('send',data.thread.id,{id:crypto.randomUUID(),text,room:c.room,refs,mode:mode.value,model:settings.model,depth:settings.depth});
+      }
+      if(project===pid){if(input.value===raw){input.value='';input.oninput()}refs=[];marks=false}
+    }catch(e){msg(e.message)}finally{loading=false;input.readOnly=false;stamp='';if(context())draw()}
+  };
+  return ()=>{
+    const c=context();visible=!!c;layout();
+    if(!c){clearTimeout(timer);seq++;project='';return}
+    $('cp-project').textContent=c.name;
+    if(project!==c.project){
+      project=c.project;data={};refs=[];marks=false;msg('');mode.value='chat';
+      input.value=sessionStorage.getItem(key())||'';
+      load('read',localStorage.getItem('thread:'+project)).catch(()=>{});
+    }
+    draw();
+  };
+};

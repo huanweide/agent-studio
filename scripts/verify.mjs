@@ -427,7 +427,7 @@ async function main() {
       tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-studio-ci-'));
       BASE = `http://127.0.0.1:${port}`;
       child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-        env: { ...process.env, PORT: String(port), STUDIO_DATA_DIR: tmpDataDir },
+        env: { ...process.env, PORT: String(port), STUDIO_DATA: tmpDataDir },
         stdio: 'ignore',
       });
       await waitForHealth(BASE);
@@ -449,4 +449,5 @@ async function main() {
   }
 }
 
-await main();
+if(process.argv.includes('--review-edge')) await import('./review-edge-test.mjs');
+else await main();
