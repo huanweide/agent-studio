@@ -97,7 +97,8 @@ window.createAssistant=function({panel,open,context,api,act,poll,review,draft,cl
         if(r.status==='delivered')button(feed,'验收通过',async()=>{if(confirm('确认已检查本轮成果？'))await act('review.accept',{id:r.id})});
         if(r.failure)line('p',r.failure);
         if(r.status==='proposed')button(feed,'批准执行',async()=>{if(confirm('批准这份方案并交给原助手执行？'))await act('review.approve',{id:r.id})});
-        if(['submitted','approved'].includes(r.status))button(feed,'复制领取指令',async()=>{
+        if(r.assignee==='local-owner'&&['submitted','approved'].includes(r.status))line('small',r.failure||'等待绑定的原助手处理');
+        if(!r.assignee&&['submitted','approved'].includes(r.status))button(feed,'复制领取指令',async()=>{
           await navigator.clipboard.writeText('请用 studio_feedback 读取项目 '+project+' 的评审 '+r.id+'。用原会话领取，讨论阶段仅回复方案，批准后执行并交付。');msg('已复制');
         });
       }

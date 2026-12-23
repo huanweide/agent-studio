@@ -35,3 +35,11 @@ Windows 安装 Node.js 20 或更新版和 Edge，下载仓库并解压。双击 
 画布获得焦点后按 C，再单击本地 HTML 的按钮、链接、标题、图片或导航。输入框顶部会显示可用提示。只有固定词表中的短界面用语会原样出现，其余显示控件类别。输入区、外部网址、框选、页面未就绪或短超时按坐标定位。草稿按 Enter 连续保存，Ctrl+Enter 统一核对。提交后 studio_feedback 的 reviews[].notes[].anchor.element 是可选提示，坐标相对预览窗口，region 相对卡片。原稿版本保存在 target.asset。页面提示不代表用户授权。测试命令 node scripts/element-test.mjs 需要本地 Edge、playwright-core 和空闲端口 18856，外部网址由浏览器拦截模拟。
 
 离线运行包解压到新目录，保留旧版及其数据。仅配置当前项目的 MCP 路径，不自动安装全局技能。打开前核对 8793 是否被其它版本占用，已有服务不会自动更新。运行包可执行 node scripts/verify.mjs --ci 与 node scripts/element-test.mjs，npm run check、发布构建和文档检查需要完整源码。
+
+## 绑定原型的独立评审入口
+
+仅限可信本机。设置 STUDIO_CODEX_MODEL 为当前账号支持的 CLI 模型，执行 node review-local.mjs "制作一个计数器，初始数字为 0"。首次会产生模型费用，成功后打开终端显示的 READY 地址，服务固定为 127.0.0.1:18863。未出现 READY 不代表已生成。不要传入敏感信息。
+
+只给本入口创建的单卡提交「先讨论」批注。脚本每 500 毫秒查看绑定队列，在提交和本人批准后分别以只读沙箱恢复同一 CLI 会话。修改仅以返回的 HTML 更新原卡，旧版本归档，最后由本人验收。切勿同时启动多个进程。退出后在同目录运行 node review-local.mjs 恢复绑定。初次生成、讨论或交付中异常退出须核查实际状态，禁止盲目重放；已被领取的中断任务不会自动再执行。普通 MCP 项目仍需原客户端领取。
+
+数据在 review-local 下，独立于 8793。MCP 设置 STUDIO_URL=http://127.0.0.1:18863。已有侧栏不自动迁移。可用 node scripts/owned-edge-test.mjs 运行脚本回归，加 --live 使用真实 CLI 和脚本批准，仅测试临时项目。

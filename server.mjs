@@ -1985,7 +1985,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-export {server,createProject,invoke,buildFeedback};
+export {server,createProject,invoke,buildFeedback,loadProject,saveCtx};
 if (process.env.STUDIO_TEST_ONLY !== '1') server.listen(PORT, HOST, () => {
   if(sidebarMode&&!studio.projects.length)createProject({name:'我的工作台',template:'canvas'});
   console.log(`${studio.name} v${VERSION} · http://${HOST}:${PORT} · 数据目录 ${DATA_DIR} · 项目 ${studio.projects.length} 个`);

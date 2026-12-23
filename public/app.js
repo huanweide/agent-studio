@@ -949,7 +949,7 @@
       if(r.status==='proposed')add('button','同意执行',async()=>{if(await act('review.approve',{id:r.id}))showReviews()});
       if(r.delivery)add('p',(r.artifact?'原型已更新':r.previews?.length?'已新增原型':'文字回执')+' · '+r.delivery);
       if(r.status==='delivered')add('button','验收通过',async()=>{if(confirm('确认已检查本轮成果？')&&await act('review.accept',{id:r.id}))showReviews()});
-      if(['submitted','approved'].includes(r.status))add('button','复制给主 Agent',async()=>{
+      if(!r.assignee&&['submitted','approved'].includes(r.status))add('button','复制给主 Agent',async()=>{
         const msg='项目 '+PJ.id+'，请调用 studio_feedback 读取评审 '+r.id+'。用 studio_invoke review.claim，传 id 和当前唯一 session。discussing 仅用 review.propose 回复理解并停下，executing 才可执行并用 review.deliver 汇报。回复传 id、session、text。';
         try{await navigator.clipboard.writeText(msg)}catch{add('p',msg)}
       });

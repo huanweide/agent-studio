@@ -85,3 +85,7 @@ notes[].anchor.element 可含 tag、label、x、y。坐标相对预览窗口，a
 - 本人批准后原会话再次 review.claim，确认 executing。原型更新用 review.deliver 的 id、session、text、preview:{itemId,html}，仅限本轮批注的本地 HTML 原卡。不要预先 item.update。冲突先复查版本。无 preview 为文字回执。
 - 检查反馈中的 artifact 与实际页面，等待本人 review.accept。不要替用户批准或验收。配置详见 DESKTOP.md。
 - 桌面 CLI 与 MCP 共享原卡版本校验。CLI 更新需同线程、同一张本地原型且只返回一个完整 HTML 代码块。多卡拆分讨论。冲突先查新版本和实际文件，禁止盲目重试。队列无自动唤醒保证，获批后由原会话再次领取。
+
+## 绑定助手的评审
+
+先核对 studio_projects 和目标卡。主动展示阶段成果用 item.add 并保留返回的项目、roomId、itemId 和资产版本。studio_feedback 中 assignee 为 local-owner 的任务由独立入口负责，禁止代领、直接覆盖或代验收。普通队列沿用原会话协议。只有 READY 和实际回执才能证明启动及交付。中断后核对原卡版本、任务状态和线程归属，不自动重复执行。

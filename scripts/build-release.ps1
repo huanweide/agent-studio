@@ -13,7 +13,7 @@ if (Test-Path $Dist) { Remove-Item $Dist -Recurse -Force }
 New-Item -ItemType Directory -Force $StageApp | Out-Null
 
 # 1. Copy clean runtime & docs files
-$RootFiles = @('server.mjs', 'agent.mjs', 'mcp.mjs', 'package.json', 'LICENSE', 'README.md', 'README.en.md', 'SPEC.md', 'AGENTS.md')
+$RootFiles = @('review-local.mjs', 'sidebar.mjs', 'desktop.mjs', 'start-sidebar.cmd', 'start-desktop.cmd', 'DESKTOP.md', 'server.mjs', 'agent.mjs', 'mcp.mjs', 'package.json', 'LICENSE', 'README.md', 'README.en.md', 'SPEC.md', 'AGENTS.md')
 foreach ($f in $RootFiles) {
   $src = Join-Path $Root $f
   if (Test-Path $src) { Copy-Item $src (Join-Path $StageApp $f) -Force }
@@ -26,7 +26,7 @@ foreach ($d in @('lib', 'public', 'skills')) {
 
 $ScriptsDst = Join-Path $StageApp 'scripts'
 New-Item -ItemType Directory -Force $ScriptsDst | Out-Null
-foreach ($sf in @('art.mjs', 'seed-demo.mjs', 'lint.mjs', 'verify.mjs')) {
+foreach ($sf in @('board.mjs', 'lint-board.mjs', 'review-test.mjs', 'wake-test.mjs', 'owned-edge-test.mjs', 'element-test.mjs', 'art.mjs', 'seed-demo.mjs', 'lint.mjs', 'verify.mjs')) {
   $src = Join-Path $Root "scripts\$sf"
   if (Test-Path $src) { Copy-Item $src (Join-Path $ScriptsDst $sf) -Force }
 }
