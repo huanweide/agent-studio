@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {verifyDockArrangement} from '../lib/dock.mjs';
+const room={id:'room-a',kind:'canvas',items:[{id:'card-a'},{id:'card-b'}]};
+const state={meta:{rev:10},ui:{activeRoom:'room-a'},rooms:[room]};
+const request={roomId:'room-a',expectedRev:10,expectedCount:2};
+assert.equal(verifyDockArrangement(state,request),room);
+assert.throws(()=>verifyDockArrangement({...state,meta:{rev:11}},request),/画布已变化/);
+assert.throws(()=>verifyDockArrangement({...state,ui:{activeRoom:'room-b'}},request),/画布已变化/);
+assert.throws(()=>verifyDockArrangement({...state,rooms:[{...room,items:[{id:'card-a'}]}]},request),/画布已变化/);
+assert.throws(()=>verifyDockArrangement(state,{...request,expectedRev:undefined}),/画布已变化/);
+console.log('PASS: stale revision, room and count cannot mutate the canvas');

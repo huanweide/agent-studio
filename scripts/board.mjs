@@ -1,7 +1,7 @@
 // agent工作室 · 「一键看板」：切屏 → 适应全板 → 截图 → 输出白板标注清单（Markdown）
 // 用法：node agent.mjs board <项目> [--room=id|名称] [--zone=分区名子串] [--out=文件.png] [--width=1440] [--height=900] [--no-shot] [--maxlen=160]
-// 设计目的（斯瑞 2026-12-20 复盘）：
-//   给斯瑞看项目成果的默认动作只有两件：① 白板截图 ② 白板上的标注清单。
+// 设计目的（用户 2026-12-20 复盘）：
+//   给用户看项目成果的默认动作只有两件：① 白板截图 ② 白板上的标注清单。
 //   以前每次手拼 studio_open + 一张张 item.add + 手工排版 + 单独开浏览器截图，8 分钟起步；现在一条命令 10 秒内出图出清单。
 import fs from 'node:fs';
 import os from 'node:os';
@@ -46,7 +46,7 @@ export function itemInsideZone(it, z) {
   return cx >= z.x && cx <= z.x + z.w && cy >= z.y && cy <= z.y + z.h;
 }
 
-/** 斯瑞的处置结论（item.review）：kept 保留 / rejected 删除 / pending 待定。必须出现在清单里——看不到就是失职。 */
+/** 用户的处置结论（item.review）：kept 保留 / rejected 删除 / pending 待定。必须出现在清单里——看不到就是失职。 */
 export function reviewSummary(items) {
   const kept = items.filter((i) => i.review === 'kept');
   const rejected = items.filter((i) => i.review === 'rejected');
@@ -69,7 +69,7 @@ export function buildBoardDigest(state, roomId, opts = {}) {
   out.push(`# 白板 · ${state.project?.name || state.name || ''}｜${room.name}（${items.length} 张卡）`);
   const rv = reviewSummary(items);
   if (rv.kept.length || rv.rejected.length || rv.pending.length) {
-    out.push(`\n> 斯瑞已处置：✓ 保留 ${rv.kept.length} 张 · ✗ 删除 ${rv.rejected.length} 张 · 待定 ${rv.pending.length} 张`);
+    out.push(`\n> 用户已处置：✓ 保留 ${rv.kept.length} 张 · ✗ 删除 ${rv.rejected.length} 张 · 待定 ${rv.pending.length} 张`);
     if (rv.rejected.length) out.push(`> ✗ 删除：${rv.rejected.map((i) => oneLine(i.title || i.caption || i.text || '', 40)).join('；')}`);
   }
   for (const z of zones) {
@@ -80,7 +80,7 @@ export function buildBoardDigest(state, roomId, opts = {}) {
   if (loose.length) { out.push(`\n## （未分区）`); for (const it of loose) out.push(`- ${itemLabel(it, maxlen)}`); }
   const marks = (room.marks || []).filter((m) => (m.status || 'open') === 'open');
   if (marks.length) {
-    out.push(`\n## 斯瑞的批注（${marks.length} 条，待处理）`);
+    out.push(`\n## 用户的批注（${marks.length} 条，待处理）`);
     for (const m of marks) {
       const anchor = (room.items || []).find((i) => i.id === (m.anchor && m.anchor.itemId));
       const verdict = anchor && anchor.review === 'kept' ? '（卡片已标 ✓保留）' : anchor && anchor.review === 'rejected' ? '（卡片已标 ✗删除）' : '';
@@ -122,7 +122,7 @@ export async function runBoard(ref, flags = {}, { BASE = process.env.STUDIO_URL 
   if (!room) room = state.rooms.find((r) => r.id === (state.ui && state.ui.activeRoom));
   if (!room) room = state.rooms.find((r) => (r.kind === 'canvas') && r.section !== 'learn') || state.rooms[0];
   if (!room) throw new Error('项目里没有任何房间');
-  // 1) 切屏：把斯瑞的侧边栏画面切到项目 + 房间
+  // 1) 切屏：把用户的侧边栏画面切到项目 + 房间
   await postJson('/api/open', { projectId: p.id, roomId: room.id, openView: false, launchBrowser: false, author: AUTHOR });
   // 2) 相机：整板适应，或飞到某个分区
   let zone = null;

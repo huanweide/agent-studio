@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// agent工作室 · 看板可展示性体检（给斯瑞看的板子必须是「能一眼看懂」的状态）
+// agent工作室 · 看板可展示性体检（给用户看的板子必须是「能一眼看懂」的状态）
 // 用法：node scripts/lint-board.mjs <项目id或名称片段> [--room=id|名称] [--json]
 // 退出码：0 全过（可有 warning）；1 有 error（照提示修复后再展示）。
 import fs from 'node:fs';

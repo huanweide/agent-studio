@@ -215,3 +215,7 @@ agent-studio/
 如果 `agent-studio` 帮你告别了漫无止境的聊天翻页，欢迎点一颗 ⭐ **Star** 支持一下！
 
 </div>
+
+## 桌面评审
+
+[Windows 安装、MCP 配置、原会话评审与验收](DESKTOP.md) · 侧栏 8793。原服务 8780 保持独立。
