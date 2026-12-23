@@ -114,7 +114,7 @@ async function main() {
   watch <项目> [秒=20] [--types=a,b]       等新事件
   export <项目>                            打印 SPEC-OUT Markdown
   board <项目> [--room=id] [--zone=分区名] [--out=..png] [--no-shot] [--width=1440] [--height=900]
-                                           ★给斯瑞看板一条龙：切屏 + 适应全板 + 白板截图 + 标注清单（默认展示只发这两样；10 秒内出结果）
+                                           ★给用户看板一条龙：切屏 + 适应全板 + 白板截图 + 标注清单（默认展示只发这两样；10 秒内出结果）
   bg <项目> (--file=图片.png|.gif [--fit=cover|contain|tile] [--dim=0.15] | --url=https://… | --clear)
                                            画布背景换成图片/动图 GIF（传到项目 assets 再设）；--clear 恢复纸色点阵
 

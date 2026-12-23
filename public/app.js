@@ -416,7 +416,7 @@
         : `<div class="thumb ph" style="height:calc(100% - 44px)"><span>无图片（用 U 上传）</span></div>`;
       el.innerHTML = `${cardReviewHtml(it)}${cardHoverHtml(it)}${thumb}<div class="cap">${it.ai ? '<span class="spark">✦</span>' : ''}<span>${esc(it.caption || '（无说明）')}</span></div><div class="resize-handle" data-resize="${it.id}" title="拖拽调大小"></div>`;
     } else if (it.kind === 'preview') {
-      const rawUrl = it.previewMode === 'url' ? it.url : (it.asset ? `${it.asset}?canvas=1&rev=${it.assetRev || 1}` : '');
+      const rawUrl = it.previewMode === 'url' ? it.url : (it.asset ? `${it.asset}?canvas=1&pin=${crypto.randomUUID()}&rev=${it.assetRev || 1}` : '');
       const tag = it.previewMode === 'url' ? 'URL' : '交互页';
       el.innerHTML = `${cardReviewHtml(it)}${cardHoverHtml(it)}`
         + `<div class="pv-head"><span class="pv-title">${esc(it.title || it.caption || '交互预览')}</span><span class="pv-tag">${tag}</span>`
@@ -670,6 +670,42 @@
   }
 
   // ---------------------------------------------------------------- 便签 / 批注编辑器
+  const pinTags={"button":"按钮","a":"链接","h1":"标题","h2":"标题","h3":"标题","img":"图片","nav":"导航"}, pinWords=["保存","取消","提交","确认","确定","清零","重置","开始","暂停","继续","下一步","上一步","完成一次","完成一次 ＋","查看详情","返回","关闭","添加","删除","编辑","登录","注册","搜索","下载","分享","预览","应用","采用","Save","Cancel","Submit","Reset","Next","Back"];
+  const pinPorts=new WeakMap();
+  function currentPreview(frame,item){
+    if(!frame?.isConnected || item?.deleted || item?.previewMode!=='html'||!item.asset)return false;
+    const url=new URL(frame.src);
+    return url.origin===location.origin && url.pathname===item.asset &&
+      url.searchParams.get('rev')===String(item.assetRev||1) && url.searchParams.get('canvas')==='1';
+  }
+  window.addEventListener('message',e=>{
+    if(e.origin!=='null'||typeof e.data?.studioPin!=='string'||e.data.studioPin.length!==36||e.ports.length!==1)return;
+    const frame=[...els.items.querySelectorAll('.pv-body iframe')].find(f=>f.contentWindow===e.source);
+    if(!frame||pinPorts.has(frame))return;
+    const item=itemById(frame.closest('.card').dataset.id);
+    if(!currentPreview(frame,item)||new URL(frame.src).searchParams.get('pin')!==e.data.studioPin)return;
+    pinPorts.set(frame,e.ports[0]);
+  });
+  function locatePin(c,card){
+    const frame=card.querySelector('.pv-body iframe'),port=pinPorts.get(frame);
+    if(!port||!currentPreview(frame,itemById(c.itemId)))return;
+    const box=frame.getBoundingClientRect(),x=(c.point[0]-box.left)/box.width,y=(c.point[1]-box.top)/box.height;
+    if(![x,y].every(v=>Number.isFinite(v)&&v>=0&&v<=1))return;
+    const {port1,port2}=new MessageChannel();
+    let finish;
+    c.locating=new Promise(resolve=>{finish=resolve});
+    const timer=setTimeout(()=>{port1.close();finish()},80);
+    port1.onmessage=({data})=>{
+      clearTimeout(timer);port1.close();finish();
+      const item=itemById(c.itemId);
+      if(comp!==c||!currentPreview(frame,item)||item.asset!==c.asset||typeof data?.tag!=='string'||
+        data.tag.length>6||!Object.hasOwn(pinTags,data.tag)||card.dataset.id!==c.itemId)return;
+      const label=['button','a'].includes(data.tag)&&Number.isInteger(data.word)&&data.word>=0&&data.word<pinWords.length ? pinWords[data.word] : pinTags[data.tag];
+      c.element={tag:data.tag,label,x:+x.toFixed(4),y:+y.toFixed(4)};
+      els.composer.querySelector('.for').textContent=label+' · '+data.tag;
+    };
+    port.postMessage({x,y,port:port2},[port2]);
+  }
   function hideComposer() { comp = null; els.composer.classList.add('hidden'); }
   function openComposer(c) {
     if (popId) closePopover();
@@ -845,7 +881,7 @@
       d.notes.forEach((note,i)=>{
         const room=S.rooms.find(r=>r.id===note.roomId);
         const it=room?.items?.find(t=>t.id===note.itemId&&!t.deleted);
-        add('strong',(i+1)+' · '+(room?.name||'房间已删除')+' / '+(note.itemId?it?.title||it?.id||'已删除':'画布'));
+        add('strong',(i+1)+' · '+(room?.name||'房间已删除')+' / '+(note.itemId?it?.title||it?.id||'已删除':'画布')+(note.element?' · '+note.element.label+' / '+note.element.tag:note.itemId?' · 坐标':''));
         add('button','移除',()=>{d.notes.splice(i,1);save();showReviews()});
         const input=add('textarea',note.text);
         input.oninput=()=>{note.text=input.value;save()};
@@ -888,7 +924,7 @@
     }
     for(const r of [...(S.reviews||[])].reverse()){
       add('h4',labels[r.status]+' · '+r.notes.length+' 条 · '+new Date(r.createdAt).toLocaleString());
-      for(const n of r.notes)add('p',n.roomName+' / '+(n.target?.title||'画布')+' · '+n.text);
+      for(const n of r.notes)add('p',n.roomName+' / '+(n.target?.title||'画布')+(n.anchor.element?' · '+n.anchor.element.label:'')+' · '+n.text);
       if(r.failure)add('p',r.failure);
       if(!mcpMode&&['submitted','approved'].includes(r.status)&&(!r.session||r.session==='desktop-'+PJ.id)){
         const write=r.intent==='execute'||r.status==='approved';
@@ -926,15 +962,23 @@
   window.addEventListener('storage',e=>{if(PJ&&e.key===draftKey()){refreshReview();if(reviewPanel.open)showReviews()}});
 
 
-  async function submitComposer() {
+  function submitComposer() {
+    const c=comp;
+    if(!c)return Promise.resolve();
+    if(!c.saving)c.saving=saveComposer().finally(()=>{delete c.saving});
+    return c.saving;
+  }
+  async function saveComposer() {
     if (!comp || busy) return;
     const ta = $('#cmp-ta'); const text = (ta ? ta.value : '').trim();
     if (!text) { if (ta) ta.focus(); return; }
     busy = true;
-    const c = comp;
+    const c = comp, key=draftKey(), roomId=activeRoom().id;
     try {
+      if(c.locating)await c.locating;
+      if(comp!==c||!PJ||draftKey()!==key||activeRoom()?.id!==roomId)return;
       const draft=readDraft();
-      draft.notes.push({roomId:activeRoom().id,text,...(c.type==='pin'?{itemId:c.itemId,region:c.region,asset:c.asset}:{x:Math.round(c.world.x),y:Math.round(c.world.y)})});
+      draft.notes.push({roomId:activeRoom().id,text,...(c.type==='pin'?{itemId:c.itemId,region:c.region,asset:c.asset,element:c.element}:{x:Math.round(c.world.x),y:Math.round(c.world.y)})});
       try{localStorage.setItem(draftKey(),JSON.stringify(draft))}catch{toast('保存失败，请检查浏览器存储');return}
       refreshReview();
       hideComposer();
@@ -1556,7 +1600,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         if(!id){openComposer({type:'note',world:{x:w[0],y:w[1]}});return}
         const x=px=>clamp((px-rect.left)/rect.width,0,1),y=py=>clamp((py-rect.top)/rect.height,0,1);
         const region={x:x(Math.min(startX,ev.clientX)),y:y(Math.min(startY,ev.clientY)),w:Math.abs(x(startX)-x(ev.clientX)),h:Math.abs(y(startY)-y(ev.clientY))};
-        openComposer({type:'pin',itemId:id,region,asset:itemById(id)?.asset,point:[startX,startY]});
+        const c={type:'pin',itemId:id,region,asset:itemById(id)?.asset,point:[startX,startY]};
+        openComposer(c);
+        els.composer.querySelector('.for').textContent='按坐标定位';
+        if(region.w===0&&region.h===0)locatePin(c,itemEl);
       };
       window.addEventListener('pointermove',move);window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',stop);
       return;
@@ -1747,7 +1794,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       const frame=[...els.items.querySelectorAll('.pv-body iframe')].find(f=>f.contentWindow===e.source);
       if(!frame||![d.x,d.y,d.delta].every(Number.isFinite))return;
       const id=frame.closest('.card').dataset.id,it=itemById(id);
-      if(it?.previewMode!=='html'||it.deleted)return;
+      if(!currentPreview(frame,it))return;
       const rect=frame.getBoundingClientRect();
       if(d.kind==='pan'){
         cam.x+=clamp(d.x,-4000,4000)*cam.z;cam.y+=clamp(d.y,-4000,4000)*cam.z;
@@ -1827,8 +1874,11 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Enter'&&!e.shiftKey&&(t.id==='cmp-ta'||(!typing&&(e.ctrlKey||e.metaKey)&&PJ))){
         e.preventDefault();
-        if(t.id==='cmp-ta')submitComposer();
-        if(e.ctrlKey||e.metaKey)showReviews();
+        const review=e.ctrlKey||e.metaKey;
+        if(t.id==='cmp-ta'){
+          const project=PJ.id;
+          submitComposer().then(()=>{if(review&&project===PJ?.id&&!comp)showReviews()});
+        }else if(review)showReviews();
         return;
       }
       if (typing) {

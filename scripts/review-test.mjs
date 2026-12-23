@@ -146,3 +146,18 @@ assert.equal(fs.readFileSync(path.join(ctx.dir,'assets',item.assetFile),'utf8'),
 assert.equal(ctx.state.reviews.at(-1).status,'approved');
 assert.equal(r.items.length,count+1);
 console.log('Concurrent edit and multiple HTML blocks rejected (mock runner)');
+
+const elementNote={roomId:r.id,itemId:item.id,asset:item.asset,region:{x:.3,y:.5,w:0,h:0},text:'移动按钮',element:{tag:'button',label:'保存',x:.31,y:.42,extra:'discard'}};
+const packet={id:'element',intent:'discuss',notes:[elementNote]};
+run('review.submit',packet);
+let seen;
+await bridge(null,invoke,()=>{},async prompt=>{seen=prompt;return {thread,answer:'定位测试'}}).dispatch(ctx,packet.id,false);
+assert.match(seen,/"label":"保存"/);assert.doesNotMatch(seen,/discard/);
+run('item.update',{id:item.id,html:'<button>新版</button>'});
+assert.throws(()=>run('review.submit',{...packet,id:'old-element'}),/版本变化/);
+for(const [idx,element] of [{tag:'input',label:'private',x:.2,y:.3},{tag:'button',x:-1,y:0},{tag:'button',label:'x'.repeat(1000),x:0,y:1}].entries()){
+ run('review.submit',{...packet,id:'malformed-'+idx,notes:[{...elementNote,asset:item.asset,element}]});
+ const hint=ctx.state.reviews.at(-1).notes[0].anchor.element;
+ if(idx<2)assert.equal(hint,undefined);else assert.equal(hint.label,'按钮');
+}
+console.log('Original prompt, stale version, field limits PASS (mock runner)');
