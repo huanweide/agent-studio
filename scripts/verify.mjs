@@ -304,7 +304,11 @@ async function testBrowser() {
   await page.waitForFunction(() => document.getElementById('brand-name')?.textContent?.includes('agent工作室 · 自举迭代'));
   await page.locator('#room-list-work .lp-item').filter({ hasText: '主画布' }).click();
   await page.waitForSelector('.card.preview[data-id]');
-  await page.waitForTimeout(450);
+  // 画布工具随项目 ui 状态持久化（别的会话可能留在抓手/连线等工具，非「选择」工具下点卡片不会弹批注、也不会拖卡）；
+  // 验收前先显式归位到默认「选择 (V)」，不要依赖上一场会话留下的工具态。
+  await page.locator('#toolbar .tb[data-tool="select"]').click();
+  await page.waitForTimeout(120);
+  await page.waitForTimeout(330);
 
   // 直接滚轮缩放（不按 Ctrl）
   const zBefore = await page.locator('#zoom-label').textContent();
@@ -344,13 +348,24 @@ async function testBrowser() {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(120);
 
-  // 点击 preview 卡进入交互，按 Esc 退出
-  await page.locator('.card.preview .pv-shield').first().click({ force: true });
+  // preview 卡交互（现行设计「直接操作原型」，见 styles.css 的 #stage[data-tool] 规则）：
+  //   · 默认「选择 (V)」工具：遮罩 .pv-shield 隐藏，iframe 直接接收指针事件，原型可直接操作；
+  //   · 切到「抓手 (H)」等非选择工具：显示遮罩，iframe 不接收指针事件，拖动预览卡不会误触原型。
+  // 旧断言「点击 .pv-shield 进入 .interactive 交互态」已过期：app.js 只在 tool==='select' 时处理卡片按下，
+  // 而 select 工具下遮罩按设计隐藏，.interactive 不再由用户路径触发。改为断言这两种工具下的真实表现。
+  const pvShield = page.locator('.card.preview .pv-shield').first();
+  const pvIframe = page.locator('.card.preview iframe').first();
+  assert.equal(await pvShield.isVisible(), false, '选择工具下 preview 遮罩应隐藏（原型直接可操作）');
+  assert.equal(await pvIframe.evaluate((el) => getComputedStyle(el).pointerEvents), 'auto', '选择工具下原型 iframe 应直接接收指针事件');
+
+  await page.locator('#toolbar .tb[data-tool="hand"]').click();
   await page.waitForTimeout(120);
-  assert.equal(await page.locator('.card.preview.interactive').count(), 1, '点击 preview 遮罩应进入交互态');
-  await page.keyboard.press('Escape');
+  assert.equal(await pvShield.isVisible(), true, '抓手工具下应显示 preview 拖动遮罩');
+  assert.equal(await pvIframe.evaluate((el) => getComputedStyle(el).pointerEvents), 'none', '抓手工具下原型 iframe 不应接收指针事件');
+
+  await page.locator('#toolbar .tb[data-tool="select"]').click();
   await page.waitForTimeout(120);
-  assert.equal(await page.locator('.card.preview.interactive').count(), 0, '按 Esc 应退出交互态');
+  assert.equal(await pvShield.isVisible(), false, '切回选择工具后遮罩应再次隐藏');
 
   // 切到工作区「流程台」，确认无 % 且有勾选钮
   await page.locator('#room-list-work .lp-item').filter({ hasText: '流程台' }).click();
