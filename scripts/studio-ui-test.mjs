@@ -87,6 +87,17 @@ try {
   // 请主人决断：青砖 → 主人（to:'主人' → 红点+提示音）
   await agentAct(pid, 'agent.ask', { from: '青砖', to: '主人', text: '庭院入口要不要并入地牢菜单？' }, '青砖');
   await agentAct(pid, 'room.open', { roomId: canvas.id }, '青砖');
+  // 架构图谱（v1.6.0）：青砖/千漓各 1 张功能卡，同牵一块代码块 → 共享点；千漓在卡片下留通讯
+  const atF1 = (await agentAct(pid, 'atlas.node', { kind: 'feature', title: '按钮回执', summary: '按钮点下去必须有可见回执', status: 'doing' }, '青砖')).result.node;
+  const atF2 = (await agentAct(pid, 'atlas.node', { kind: 'feature', title: '入口守卡', summary: '庭院入口共用一套场景状态', status: 'doing' }, '千漓')).result.node;
+  const atC = (await agentAct(pid, 'atlas.node', { kind: 'code', title: '按钮回执组件', path: 'src/ui/receipt.ts', lines: '12-48', role: '按钮点击后的可见回执', code: 'export function receipt(el){ el.classList.add("ok"); }', points: ['回执 180ms 消失'] }, '青砖')).result.node;
+  await agentAct(pid, 'atlas.link', { from: atF1.id, to: atC.id }, '青砖');
+  const atL2 = await agentAct(pid, 'atlas.link', { from: atF2.id, to: atC.id }, '千漓');
+  assert.equal(atL2.result.shared.length, 1, '两张功能卡同牵一块代码块应记共享点');
+  const atM = (await agentAct(pid, 'atlas.node', { kind: 'mock', title: '回执条 · 前端构想', summary: '点按钮浮出绿色回执条', html: '<!doctype html><button id="b">点我</button><div id="r">回执</div><script>document.getElementById("b").onclick=()=>document.getElementById("r").textContent="已回执";</script>', points: ['点按钮 → 回执条'] }, '青砖')).result.node;
+  await agentAct(pid, 'atlas.link', { from: atF1.id, to: atM.id }, '青砖');
+  const atMsg = await agentAct(pid, 'agent.msg', { to: '青砖', ref: atC.id, text: '我只改 receipt() 函数，外壳样式归你' }, '千漓');
+  assert.equal(atMsg.result.message.ref, atC.id);
   // 最后设在线状态（doing/进度/守卡）——必须放在所有动作之后，避免 touchRoster 覆盖 doing
   await agentAct(pid, 'agent.update', { name: '青砖', status: 'working', doing: '接 TownSandbox 的按钮回执', progress: 72, roomId: canvas.id, itemId: a1.id }, '青砖');
   await agentAct(pid, 'agent.update', { name: '千漓', status: 'working', doing: '写听雨楼场景与语义切景', progress: 40, roomId: canvas.id }, '千漓');
@@ -237,8 +248,36 @@ try {
   await page.locator('#agent-pop [data-agent-close]').click();
   if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'ui-v140-rail.png') });
 
+  // 8) 架构图谱浮层（v1.6.0）：三栏卡片 + 连线 + 点开才看细节
+  await page.click('#btn-atlas');
+  await page.waitForSelector('#atlas-panel:not(.hidden)');
+  await page.waitForSelector('#atlas-cols .atlas-card');
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#atlas-cols .atlas-card').count(), 6, '图谱卡片：2 工位 + 2 功能 + 1 代码块 + 1 构想');
+  assert.equal(await page.locator('#atlas-cols .atlas-card.shared').count(), 1, '共享代码块应 1 张');
+  assert.ok((await page.locator('#atlas-links path').count()) >= 5, '图谱应有连线（工位→功能 / 功能→落地卡）');
+  assert.ok((await page.locator('#atlas-stats').textContent()).includes('共享点'), '统计条显示共享点');
+  // 点共享代码块 → 详情：路径:行段、代码片段、共享提醒、卡片下通讯
+  await page.locator(`#atlas-cols .atlas-card[data-atlas-node="${atC.id}"]`).click();
+  await page.waitForSelector('#atlas-side .as-codepath');
+  const sideTxt = await page.locator('#atlas-side').textContent();
+  assert.ok(sideTxt.includes('src/ui/receipt.ts:12-48'), '详情显示完整路径与行段');
+  assert.ok(sideTxt.includes('export function receipt'), '详情显示代码片段');
+  assert.ok(sideTxt.includes('共享代码块'), '详情显示共享提醒');
+  assert.ok(sideTxt.includes('我只改 receipt() 函数'), '详情显示卡片下的通讯');
+  // 点构想卡 → 详情里是可交互 iframe（沙箱）
+  await page.locator(`#atlas-cols .atlas-card[data-atlas-node="${atM.id}"]`).click();
+  await page.waitForSelector('#atlas-side iframe.as-live');
+  assert.ok(((await page.locator('#atlas-side .as-live').getAttribute('sandbox')) || '').includes('allow-scripts'), '构想卡在沙箱 iframe 中直接交互');
+  // 点工位卡 → 详情切到该 Agent（分类/工作树/功能卡/报告折叠）
+  await page.locator('#atlas-cols .atlas-card.at-agent[data-atlas-agent]').first().click();
+  await page.waitForSelector('#atlas-side .as-head');
+  assert.ok((await page.locator('#atlas-side').textContent()).includes('工作树路径'), '工位详情显示工作树');
+  await page.click('#atlas-close');
+  await page.waitForFunction(() => document.getElementById('atlas-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
+
   assert.deepEqual(errors, [], '页面不应有 JS 报错：' + errors.join('; '));
-  console.log('PASS studio-ui-test: 在场条 / 工位卡（doing·进度·产出数）/ 署名与确认人 / 产出总览（分组·筛选·搜索·定位）/ 报告归属 / 空间融合');
+  console.log('PASS studio-ui-test: 在场条 / 工位卡（doing·进度·产出数）/ 署名与确认人 / 产出总览（分组·筛选·搜索·定位）/ 报告归属 / 空间融合 / 架构图谱（三栏·连线·点开详情·共享·可交互 iframe）');
 } catch (e) {
   failed = e;
   console.error('FAIL studio-ui-test:', e.message);

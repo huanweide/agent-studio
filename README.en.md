@@ -6,7 +6,7 @@
 
 **An infinite canvas & MCP workspace shared by humans and AI agents — zero screenshots, zero dependencies, local-first.**
 
-[![Release](https://img.shields.io/badge/Release-v1.5.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.5.0)
+[![Release](https://img.shields.io/badge/Release-v1.6.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.6.0)
 [![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-second-quick-start)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-verified-capabilities--boundaries)
 [![MCP](https://img.shields.io/badge/MCP-13_Tools-2F6FEB?style=flat-square)](#-install-agent-skill--mcp)
@@ -23,7 +23,7 @@
 
 ---
 
-Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` stores each project in a plain local directory and routes **both human clicks and agent MCP calls through the same `invoke()` bus** — humans review directly on the canvas while agents inspect `studio_ui` and `studio_feedback` without taking screenshots. **With several agents in parallel, each stays inside its own worktree**: categories, declared paths/rooms, out-of-scope writes rejected with an explanation, and handoffs that take effect instantly while awaiting confirmation.
+Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` stores each project in a plain local directory and routes **both human clicks and agent MCP calls through the same `invoke()` bus** — humans review directly on the canvas while agents inspect `studio_ui` and `studio_feedback` without taking screenshots. **With several agents in parallel, each stays inside its own worktree**: categories, declared paths/rooms, out-of-scope writes rejected with an explanation, and handoffs that take effect instantly while awaiting confirmation. **The Architecture Atlas puts structure before prose**: feature cards link to code-block cards (short path + one-line "what this block does"), interactive HTML mock cards, and concept-vs-actual comparison cards. Surfaces show only short fields; clicking a card reveals `path:lines`, code snippets, live HTML, full comparison images and diffs. When two agents' features point at the same code block, both are notified to align ownership via `agent.msg`.
 
 ## Who Is This For
 
@@ -32,12 +32,35 @@ Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` sto
 | **Compare live UI prototypes side by side** | Create a `review` or `studio` project | Agents place sandboxed HTML previews on the canvas; you mark `✓ Keep` / `✕ Reject` and pin notes |
 | **Graph architecture & hand off across agents** | Add cards → `edge.add` → `canvas.arrange` | Server lays out DAG layers with labeled arrows, wraps zones, and compiles `studio_brief` |
 | **Learn while building (docs, math, mindmaps)** | Open the blue **Learn** section or `study` template | Offline Markdown, tables, copyable code, LaTeX math, and zoomable SVG mindmaps |
+| **Architecture atlas (v1.6.0)** | Top-bar **图谱 / Atlas** → `atlas.node` + `atlas.link` | Four built-in card kinds — `feature`, `code` (`path:lines` + snippet), `mock` (interactive HTML), `result` (concept vs actual screenshot). Surfaces show short fields only; clicking reveals details. Shared cards notify both owners to align via `agent.msg` |
 | **Collaboration order (v1.5.0)** | `agent.update` category + `worktree {paths, rooms}` | Each agent declares its own paths/rooms; writing into another agent's worktree returns `409` with `explain`/`hint` and logs a studio notice; `agent.checkScope` self-checks ownership; `agent.handoff` takes effect instantly (pending confirm via `agent.handoffAck`); failed actions leave notices (`notice.list` / `notice.ack`) |
+| **Architecture atlas (v1.6.0)** | Top-bar **图谱 / Atlas** → `atlas.node` cards + `atlas.link` | Three-column map: who → feature → code block / interactive HTML mock / concept-vs-actual result. Surfaces keep only short fields; clicking opens `path:lines`, code snippets, live sandboxed HTML, full comparison images and diffs. Shared cards auto-notify both owners to align via `agent.msg` |
 | **Track agent progress without fake percentages** | Switch to the **Flow** checklist | Agents tick stages with `flow.check` (`✓ Done`); progress bar reflects `done / total` |
 
 ---
 
 ## Live Views
+
+### Architecture Atlas: who → feature → code block / interactive mock / actual result (v1.6.0)
+
+<table>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src="docs/screenshots/atlas-main.png" alt="Architecture atlas three-column mindmap: agents, feature cards, and code-block/mock/result cards with connector lines converging on a shared code block; the side detail shows path:lines, code snippet, shared warning and alignment messages" />
+      <p><b>Atlas Main Screen (details on click)</b>: three columns — who → features → how it lands. Surfaces show only <b>title / one-line summary / short path / thumbnails / owner</b> and category color; connectors carry ownership. The shared <code>public/styles.css</code> code block is selected: only then does the right panel reveal the full <code>path:lines</code>, code snippet, change points, the "shared by 2 owners (千惠 ⇄ 青砖)" warning and three alignment messages under the card (who edits which part). The stats bar summarizes features / code blocks (new·edit) / mocks / results (aligned·diff) / shared points / messages.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/atlas-mock.png" alt="Selected interactive mock card: right panel runs the interactive HTML concept inside a sandboxed iframe, with design points and linked feature" />
+      <p><b>Interactive Front-End Mock</b>: a <code>mock</code> card stores real HTML — the surface shows only a thumbnail, clicking runs it live inside a sandboxed iframe; design points, the served feature and messages sit alongside.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/atlas-compare.png" alt="Selected result comparison card: side-by-side concept mock and actual product screenshot with diff points" />
+      <p><b>Concept vs Actual Product</b>: a <code>result</code> card puts the concept mock next to the real product screenshot, marks <code>aligned / diff</code>, and lists the diff points on click — no wall of prose.</p>
+    </td>
+  </tr>
+</table>
 
 ### Multi-agent collaboration order & output ownership (v1.5.0)
 

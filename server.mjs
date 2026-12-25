@@ -3,7 +3,7 @@ import {askGemini} from './lib/gemini.mjs';
 import {assistant} from './lib/assistant.mjs';
 import {normalizeSchedule, nextRunAtEvery, scheduleDue, purgeTrashDir, disableAgent, enableAgent, purgeDisabledAgents, tidyState, cleanupProjectState, addTask, finishTask} from './lib/housekeeping.mjs';
 import {executeAssistantCommand} from './lib/assistant-commands.mjs';
-import { CATEGORIES, DEFAULT_CATEGORY, normCategory, normWorktree, mergeWorktree, checkWorktreeConflict, roomWriteScope, pathWriteScope, scopeView, pushNotice, pruneNotices, unreadNotices, recentNotices, ackNotice, explainError, activeHandoffBetween, pendingHandoffs, recentHandoffs } from './lib/collab.mjs';
+import { CATEGORIES, DEFAULT_CATEGORY, normCategory, normWorktree, mergeWorktree, checkWorktreeConflict, roomWriteScope, pathWriteScope, scopeView, pushNotice, pruneNotices, unreadNotices, recentNotices, ackNotice, explainError, activeHandoffBetween, pendingHandoffs, recentHandoffs, ATLAS_KINDS, ATLAS_RELS, ATLAS_KIND_LABEL, normAtlas, normAtlasNode, atlasShared, atlasStats, pushMessage } from './lib/collab.mjs';
 const sidebarMode=process.env.STUDIO_SIDEBAR==='1';
 // agent工作室 · 本地服务（零依赖，Node 18+）
 // 职责：静态页面 + 项目目录存储 + 统一动作总线 invoke() + 机器可读 UI 清单 + SPEC-OUT 导出 + 内置演示 Agent
@@ -27,7 +27,7 @@ import { CAPABILITIES, capabilityCatalog } from './lib/capabilities.mjs';
 const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 function computeUiHash() {
   const h = crypto.createHash('sha256');
   for (const f of ['index.html', 'styles.css', 'render-md.js', 'assistant.js', 'preview-gestures.js', 'app.js']) {
@@ -170,6 +170,11 @@ function ensureState(st) {
   if (!Array.isArray(st.asks)) st.asks = [];
   if (!Array.isArray(st.handoffs)) st.handoffs = [];
   if (!Array.isArray(st.notices)) st.notices = [];
+  if (!Array.isArray(st.messages)) st.messages = [];
+  if (!st.atlas || typeof st.atlas !== 'object') st.atlas = { nodes: [], links: [], notified: [] };
+  if (!Array.isArray(st.atlas.nodes)) st.atlas.nodes = [];
+  if (!Array.isArray(st.atlas.links)) st.atlas.links = [];
+  if (!Array.isArray(st.atlas.notified)) st.atlas.notified = [];
   for (const a of st.roster) {
     if (!a || typeof a !== 'object') continue;
     a.category = normCategory(a.category);
@@ -293,6 +298,41 @@ function guardRoomWrite(st, actor, roomId, action) {
   if (!actor || actor.kind !== 'agent' || !roomId) return;
   const sc = roomWriteScope(st, actor, roomId);
   if (!sc.allowed) fail(409, `越界：${sc.reason}（动作 ${action}，工作区 ${roomId}；如已对接请让对方 agent.handoff 或先 agent.checkScope 核对归属）`);
+}
+// v1.6.0 架构图谱：同一卡片被 ≥2 位 Agent 牵到 → 给双方发「共享点」提醒，要求在卡片下 agent.msg 对齐各自改哪段
+function notifyAtlasShared(st) {
+  if (!st.atlas || typeof st.atlas !== 'object') return { shared: [], added: 0 };
+  const shared = atlasShared(st.atlas, st.roster);
+  if (!Array.isArray(st.atlas.notified)) st.atlas.notified = [];
+  let added = 0;
+  for (const g of shared) {
+    const owners = g.owners.slice().sort();
+    const key = g.node.id + '|' + owners.join(',');
+    if (st.atlas.notified.includes(key)) continue;
+    st.atlas.notified.push(key);
+    if (st.atlas.notified.length > 240) st.atlas.notified.shift();
+    const kindTxt = ATLAS_KIND_LABEL[g.node.kind] || '卡片';
+    const nameTxt = g.node.kind === 'code'
+      ? `${String(g.node.path || g.node.title).replace(/\\/g, '/').split('/').slice(-2).join('/')}（${g.node.role || g.node.title}）`
+      : `「${g.node.title}」`;
+    for (const who of owners) {
+      const others = owners.filter((x) => x !== who).map((x) => `「${x}」`).join('、');
+      const other = owners.find((x) => x !== who) || '';
+      pushNotice(st, {
+        to: who, from: '工作室', kind: 'share', action: 'atlas.link', ref: g.node.id,
+        text: `共享${kindTxt} ${nameTxt}：你和${others}都牵到它，先对齐各自改哪一段再动手`,
+        explain: `同一${kindTxt}有 ${owners.length} 位负责人（${owners.join('、')}），最容易改重或互相覆盖。`,
+        hint: `用 agent.msg {from:"${who}", to:"${other}", ref:"${g.node.id}", text:"我改 …（哪段/哪个函数），你改 …，可以吗？"} 在这张卡下说清分工；只改自己认领的段，其余用 agent.ask 确认。`,
+      });
+      added++;
+    }
+  }
+  return { shared: shared.map((g) => ({ id: g.node.id, title: g.node.title, kind: g.node.kind, owners: g.owners })), added };
+}
+function atlasAssetOk(ctx, u) {
+  const m = String(u || '').match(/^\/p\/([a-z0-9][a-z0-9-]*)\/assets\/([A-Za-z0-9._-]+)$/);
+  if (!m || m[1] !== ctx.id || m[2].includes('..')) return false;
+  try { return fs.existsSync(path.join(pFiles(ctx.id).assetsDir, m[2])); } catch { return false; }
 }
 
 function autoAgentColor(name) {
@@ -1304,6 +1344,109 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       result = { agent: a };
       break;
     }
+    // ---- v1.6.0 架构图谱：四类内置卡片（功能 / 代码块 / 可交互前端构想 / 实拍对照）+ 连线 + Agent 通讯 ----
+    case 'atlas.node': {
+      if (!st.atlas || typeof st.atlas !== 'object') st.atlas = { nodes: [], links: [], notified: [] };
+      if (!Array.isArray(st.atlas.nodes)) st.atlas.nodes = [];
+      if (!Array.isArray(st.atlas.links)) st.atlas.links = [];
+      const idArg = String(args.id || '').trim();
+      const existing = idArg ? st.atlas.nodes.find((n) => n.id === idArg) : null;
+      if (idArg && !existing) fail(404, '找不到图谱卡片：' + idArg + '（新建别传 id，先读 studio_state.atlas）');
+      const kind = existing ? existing.kind : String(args.kind || '');
+      if (!ATLAS_KINDS.includes(kind)) fail(400, 'atlas.node 需要 kind：feature（功能）/ code（代码块）/ mock（可交互前端构想）/ result（实拍对照）');
+      if (existing && args.kind !== undefined && args.kind !== existing.kind) fail(400, '卡片种类创建后不能改（kind=' + existing.kind + '）');
+      const clean = { ...args }; delete clean.id;
+      let node = normAtlasNode(existing ? { ...existing, ...clean, kind, id: existing.id } : { ...clean, kind });
+      node.id = existing ? existing.id : shortId('an');
+      if (!node.title) fail(400, '图谱卡片需要 title');
+      if (!node.owner && actor.kind === 'agent') node.owner = actor.name;
+      if (kind === 'feature') {
+        if (!node.summary) fail(400, '功能卡需要 summary：一句话说清要干的功能（≤44 字，表面只显示这句）');
+      } else if (kind === 'code') {
+        if (!node.path) fail(400, '代码块卡需要 path（文件路径，如 src/game/doll/attire.ts）');
+        if (!node.role) fail(400, '代码块卡需要 role：一句话说清这块代码干啥');
+      } else if (kind === 'mock') {
+        if (!node.html) fail(400, '构想卡需要 html：可交互 HTML 源码（沙箱里能点/拖/切换）');
+      } else if (kind === 'result') {
+        if (!node.asset || !node.actual) fail(400, '实拍对照卡需要 asset（构想图地址）与 actual（实际产品实拍图地址）：先 POST /api/projects/<pid>/upload 拿 /p/<pid>/assets/…');
+        if (!atlasAssetOk(ctx, node.asset)) fail(400, 'asset 必须是本项目已上传的图片：' + node.asset);
+        if (!atlasAssetOk(ctx, node.actual)) fail(400, 'actual 必须是本项目已上传的图片：' + node.actual);
+      }
+      node.updatedAt = nowIso(); node.by = actor.name || studio.owner;
+      if (existing) st.atlas.nodes[st.atlas.nodes.findIndex((n) => n.id === existing.id)] = node;
+      else st.atlas.nodes.push(node);
+      const share = notifyAtlasShared(st);
+      say(`图谱卡片：${ATLAS_KIND_LABEL[kind]}「${node.title}」${kind === 'code' ? ' · ' + node.path : ''}${share.added ? '（共享点已提醒）' : ''}`, null);
+      result = { node, shared: share.shared };
+      break;
+    }
+    case 'atlas.link': {
+      if (!st.atlas || !Array.isArray(st.atlas.nodes)) fail(400, '图谱还没有卡片，先 atlas.node 建卡');
+      const from = st.atlas.nodes.find((n) => n.id === args.from);
+      const to = st.atlas.nodes.find((n) => n.id === args.to);
+      if (!from) fail(404, '找不到起点卡片 from：' + (args.from || '（未指定）'));
+      if (!to) fail(404, '找不到终点卡片 to：' + (args.to || '（未指定）'));
+      if (from.id === to.id) fail(400, '不能连到自己');
+      if (!Array.isArray(st.atlas.links)) st.atlas.links = [];
+      if (st.atlas.links.some((l) => l.from === from.id && l.to === to.id)) fail(409, '这两张卡片已经连过（要改先 atlas.unlink）');
+      const rel = ATLAS_RELS.includes(args.rel) ? args.rel : (to.kind === 'feature' ? 'depends' : to.kind === 'mock' ? 'mock' : to.kind === 'result' ? 'result' : 'implements');
+      const link = { id: shortId('al'), from: from.id, to: to.id, rel, note: String(args.note || '').slice(0, 120) };
+      st.atlas.links.push(link);
+      const share = notifyAtlasShared(st);
+      say(`图谱连线：${from.title.slice(0, 14)} → ${to.title.slice(0, 14)}（${rel}）${share.added ? ' · 共享点已提醒' : ''}`, null);
+      result = { link, shared: share.shared };
+      break;
+    }
+    case 'atlas.unlink': {
+      const links = (st.atlas && st.atlas.links) || [];
+      let idx = -1;
+      if (args.id) idx = links.findIndex((l) => l.id === args.id);
+      else if (args.from && args.to) idx = links.findIndex((l) => l.from === args.from && l.to === args.to);
+      if (idx < 0) fail(404, '找不到这条图谱连线（传 id 或 from+to）');
+      const [removed] = links.splice(idx, 1);
+      say(`断开图谱连线：${removed.from} → ${removed.to}`, null);
+      result = { removed };
+      break;
+    }
+    case 'atlas.remove': {
+      const id = String(args.id || '');
+      const node = ((st.atlas && st.atlas.nodes) || []).find((n) => n.id === id);
+      if (!node) fail(404, '找不到图谱卡片：' + (id || '（未指定）'));
+      st.atlas.nodes = st.atlas.nodes.filter((n) => n.id !== id);
+      st.atlas.links = (st.atlas.links || []).filter((l) => l.from !== id && l.to !== id);
+      st.atlas.notified = (st.atlas.notified || []).filter((k) => !k.startsWith(id + '|'));
+      say(`删除图谱卡片：${ATLAS_KIND_LABEL[node.kind] || node.kind}「${node.title}」`, null);
+      result = { removed: node.id };
+      break;
+    }
+    case 'agent.msg': {
+      const fromKey = args.from || args.id || (actor.kind === 'agent' ? actor.name : '');
+      const from = findAgent(st, fromKey);
+      if (!from) fail(404, '找不到发消息的工位：' + (fromKey || '（未指定）'));
+      const toKey = String(args.to || '').trim();
+      if (!toKey) fail(400, 'agent.msg 需要 to（对方工位名/id；* 全体；或 主人）');
+      let toName = toKey;
+      if (toKey === '*') toName = '*';
+      else if (/^(主人|owner|human|老板)$/i.test(toKey)) toName = '主人';
+      else {
+        const to = findAgent(st, toKey);
+        if (!to) fail(404, '找不到收消息的工位：' + toKey);
+        if (to.id === from.id) fail(400, '不能只给自己发通讯，换一位协作 Agent 或 *');
+        toName = to.name;
+      }
+      const text = String(args.text || '').trim().slice(0, 600);
+      if (!text) fail(400, '消息内容不能为空');
+      const ref = args.ref ? String(args.ref).slice(0, 40) : null;
+      if (ref) {
+        const okRef = ((st.atlas && st.atlas.nodes) || []).some((n) => n.id === ref) || !!findCanvasItem(st, ref);
+        if (!okRef) fail(404, 'ref 找不到对应图谱卡片或画布卡片：' + ref);
+      }
+      const msg = pushMessage(st, { from: from.name, to: toName, text, ref });
+      from.lastAt = msg.at;
+      say(`协作通讯：${from.name} → ${toName}：${text.slice(0, 36)}`, ref);
+      result = { message: msg };
+      break;
+    }
     case 'agent.report': {
       const key = args.id || args.name || (actor.kind === 'agent' ? actor.name : '');
       const a = findAgent(st, key);
@@ -1557,7 +1700,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
 
   // 收尾：版本 + 事件 + 协作者在场登记 + 遥测 + 落盘
   recordActionMetric(action, who);
-  if (who === 'agent' && !UI_ONLY.has(action) && !action.startsWith('agent.')) {
+  if (who === 'agent' && !UI_ONLY.has(action) && !action.startsWith('agent.') && !action.startsWith('atlas.')) {
     touchRoster(st, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
   }
   if (!UI_ONLY.has(action)) pushEvent(ctx, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
@@ -1752,7 +1895,10 @@ function buildUi(ctx) {
     pendingHandoffs: pendingHandoffs(st).map((h) => ({ id: h.id, fromName: h.fromName, toName: h.toName, note: h.note, at: h.at })),
     asks: (st.asks || []).filter((q) => q.status === 'open'),
     tasks: (st.tasks || []).filter((t) => t.status === 'open'),
-    htm_rule: '读本清单知道现在屏幕上有什么；读 GET /api/capabilities 知道每个动作的参数；调 POST /api/projects/<id>/agent {action,args} 执行。不需要看截图。成果报告用 agent.report；工位交接 agent.handoff；退出 agent.leave；互相标注「请你确认」agent.ask / agent.confirm（要主人决断用 to:"主人"→界面红点+提示音）；派任务 agent.task / agent.taskDone；整理 studio.tidy；一键清理 studio.cleanup；定时清理 studio.schedule；停用工位 agent.disable，一键清除用 agent.purgeDisabled。产出不用等确认（review 仅可选 kept/rejected）；截图有就附 shots，没有不强求。先 agent.update 设 category（分类）与 worktree {paths,rooms}（工作树）；只在别人的工作树外制作——对别人工作区做写动作、或写动作带 path 落在别人工作树里，都会 409「越界」并记工作室提醒（人不受限）；agent.checkScope 自查归属（可带 path / roomId）；agent.handoff 即时对接（待对方 agent.handoffAck 确认/退回）；报错响应带 explain/hint，读 studio_state 的 notices 或 notice.list 查看工作室说明并 notice.ack 确认。',
+    atlas: atlasStats(st.atlas, st.roster),
+    atlasShared: atlasShared(st.atlas, st.roster).map((g) => ({ id: g.node.id, title: g.node.title, kind: g.node.kind, owners: g.owners })),
+    messages: (st.messages || []).slice(-20),
+    htm_rule: '读本清单知道现在屏幕上有什么；读 GET /api/capabilities 知道每个动作的参数；调 POST /api/projects/<id>/agent {action,args} 执行。不需要看截图。成果报告用 agent.report；工位交接 agent.handoff；退出 agent.leave；互相标注「请你确认」agent.ask / agent.confirm（要主人决断用 to:"主人"→界面红点+提示音）；派任务 agent.task / agent.taskDone；整理 studio.tidy；一键清理 studio.cleanup；定时清理 studio.schedule；停用工位 agent.disable，一键清除用 agent.purgeDisabled。产出不用等确认（review 仅可选 kept/rejected）；截图有就附 shots，没有不强求。先 agent.update 设 category（分类）与 worktree {paths,rooms}（工作树）；只在别人的工作树外制作——对别人工作区做写动作、或写动作带 path 落在别人工作树里，都会 409「越界」并记工作室提醒（人不受限）；agent.checkScope 自查归属（可带 path / roomId）；agent.handoff 即时对接（待对方 agent.handoffAck 确认/退回）；报错响应带 explain/hint，读 studio_state 的 notices 或 notice.list 查看工作室说明并 notice.ack 确认。架构图谱（v1.6.0，另见 studio_state.atlas 与 GET /api/capabilities）：给项目画「谁 → 功能 → 怎么落地」图谱——atlas.node 建四类卡片（feature 功能：title+summary 一句话；code 代码块：title+path+role 干啥+code 片段；mock 前端构想：title+可交互 html；result 实拍对照：asset 构想图+actual 实拍图+verdict+差异点），atlas.link 从功能卡牵到卡片（implements/mock/result/depends），需要协作时 agent.msg {from,to,text,ref:卡片id} 在卡片下发一句对齐；同卡片被 ≥2 人牵到会收到共享点提醒，先 msg 说清各自改哪段再动手。表面只放短字段，长内容进详情；不要往图谱塞长文。',
   };
 }
 

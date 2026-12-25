@@ -31,6 +31,7 @@
   let spaceFilter = (() => { try { return localStorage.getItem('studio.space') || 'all'; } catch { return 'all'; } })();
   if (!['all', 'work', 'learn'].includes(spaceFilter)) spaceFilter = 'all';
   let outputsOpen = false, outAuthor = 'all', outKind = 'all', outReview = 'all', outQuery = '';
+  let atlasOpen = false, atlasSel = null;
   const mmState = { sc: 1, ox: 0, oy: 0 };
 
   const els = {};
@@ -39,7 +40,7 @@
     'toolbar', 'minimap', 'zoom-label', 'zoom-in', 'zoom-out', 'zoom-one', 'zoom-fit', 'nav-banner', 'popover', 'composer', 'agent-pop', 'drawer', 'modal', 'modal-body',
     'agent-rail', 'ar-body', 'ar-count', 'ar-collapse', 'ar-open',
     'modal-x', 'lightbox', 'lb-img', 'lb-cap', 'toast', 'marquee', 'file-input', 'view-desk', 'view-flow', 'btn-trash', 'trash-bar', 'ctx-menu',
-    'sb-pulse', 'btn-new-space-room', 'space-tabs', 'btn-outputs', 'btn-outputs-n', 'outputs-panel', 'out-close', 'out-sub', 'out-search', 'out-kind', 'out-review', 'out-count', 'out-authors', 'out-list'].forEach((id) => {
+    'sb-pulse', 'btn-new-space-room', 'space-tabs', 'btn-atlas', 'btn-atlas-n', 'atlas-panel', 'atlas-close', 'atlas-sub', 'atlas-stats', 'atlas-stage', 'atlas-links', 'atlas-cols', 'atlas-side', 'btn-outputs', 'btn-outputs-n', 'outputs-panel', 'out-close', 'out-sub', 'out-search', 'out-kind', 'out-review', 'out-count', 'out-authors', 'out-list'].forEach((id) => {
     els[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = document.getElementById(id);
   });
   els.minimap = document.getElementById('minimap');
@@ -384,6 +385,7 @@
     refreshOutputsChrome();
     updateOwnerAlert();
     if (outputsOpen) renderOutputsPanel();
+    if (atlasOpen) { if (!PJ || !S) closeAtlasPanel(); else renderAtlasPanel(); }
   }
 
   function refreshOutputsChrome() {
@@ -391,9 +393,14 @@
     const outs = S ? collectOutputs() : [];
     els.btnOutputsN.textContent = outs.length ? String(outs.length) : '';
     if (els.btnOutputs) els.btnOutputs.classList.remove('has-new');
+    if (els.btnAtlasN) {
+      const nodes = (S && S.atlas && Array.isArray(S.atlas.nodes)) ? S.atlas.nodes : [];
+      els.btnAtlasN.textContent = nodes.length ? String(nodes.length) : '';
+    }
   }
 
   function renderNoProject() {
+    if (atlasOpen) closeAtlasPanel();
     document.body.className = 'mode-desk' + (panelOpen ? '' : ' panel-closed') + (railClosed ? ' rail-closed' : '');
     els.brandName.textContent = 'agent工作室';
     els.brandStats.textContent = '还没有项目';
@@ -597,7 +604,7 @@
     return parts.join(' · ');
   }
   function noticeHtml(n) {
-    const k = n.kind === 'handoff' ? '对接' : n.kind === 'conflict' ? '冲突' : n.kind === 'scope' ? '越界' : '报错';
+    const k = n.kind === 'handoff' ? '对接' : n.kind === 'conflict' ? '冲突' : n.kind === 'scope' ? '越界' : n.kind === 'share' ? '共享' : '报错';
     return `<div class="ar-notice ${esc(n.kind || 'error')}">
       <div class="ar-notice-top"><span class="nt-kind">${k}</span><b>${esc(n.to === 'all' ? '全体' : n.to || '—')}</b><span class="ar-ask-t">${fmtTime(n.createdAt)}</span></div>
       <div class="ar-notice-text">${esc(n.text || '')}</div>
@@ -763,6 +770,371 @@
         <button class="ar-btn" data-ar-askto="${esc(a.id)}">标注请你确认</button>
         <button class="ar-btn danger" data-ar-leave="${esc(a.id)}">删除自己</button>
       </div>`;
+  }
+  // ---------------------------------------------------------------- 架构图谱（v1.6.0：谁 → 功能 → 代码块 / 可交互构想 / 实拍对照）
+  // 表面只露字段（短路径、一句话、缩略图、负责人），点开卡片才看代码块位置与片段、可交互 HTML、对照大图与差异、通讯记录。
+  const ATLAS_KL = { feature: '功能', code: '代码块', mock: '前端构想', result: '实拍对照' };
+  const ATLAS_KI = { feature: '◆', code: '〈/〉', mock: '◧', result: '▣' };
+  const ATLAS_FS = { idea: '构想', doing: '开发中', done: '已落地', compare: '对照中' };
+  const ATLAS_CH = { new: '新建', edit: '修改', ref: '参考' };
+  const ATLAS_VD = { aligned: '已对齐', diff: '有差异', pending: '待对照' };
+  let atlasStageState = null;
+  function atlasData() {
+    const at = (S && S.atlas) || {};
+    const nodes = Array.isArray(at.nodes) ? at.nodes : [];
+    const links = Array.isArray(at.links) ? at.links : [];
+    return { nodes, links, byId: new Map(nodes.map((n) => [n.id, n])) };
+  }
+  function shortAtlasPath(p, keep) {
+    const s = String(p || '').replace(/\\/g, '/').trim();
+    if (s.length <= (keep || 30)) return s;
+    const parts = s.split('/'); let out = parts[parts.length - 1];
+    for (let i = parts.length - 2; i >= 0; i--) { const nx = parts[i] + '/' + out; if (nx.length > (keep || 30)) break; out = nx; }
+    return out.length < s.length ? '…/' + out : out;
+  }
+  function atlasOwnersMap(nodes, links) {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const disabled = new Set(((S && S.roster) || []).filter((a) => a.status === 'disabled').map((a) => a.name));
+    const map = new Map();
+    const add = (id, nm) => { const name = String(nm || '').trim(); if (!name || disabled.has(name)) return; if (!map.has(id)) map.set(id, []); if (!map.get(id).includes(name)) map.get(id).push(name); };
+    for (const n of nodes) add(n.id, n.owner);
+    for (const l of links) { if (l.rel === 'depends') continue; const f = byId.get(l.from), t = byId.get(l.to); if (f && t && f.kind === 'feature') add(t.id, f.owner); }
+    return map;
+  }
+  function atlasSharedMap(nodes, links) {
+    const om = atlasOwnersMap(nodes, links); const out = new Map();
+    for (const n of nodes) { const own = om.get(n.id) || []; if (own.length >= 2) out.set(n.id, own); }
+    return out;
+  }
+  function atlasMsgs() { return Array.isArray(S && S.messages) ? S.messages : []; }
+  function atlasMsgHtml(m, withRef) {
+    return `<div class="at-msg"><div class="at-msg-h">${authorAvatar(m.from, 'xs')}<b>${esc(m.from)}</b><i>→</i><b>${esc(m.to)}</b>${withRef && m.ref ? `<span class="at-msg-ref">#${esc(m.ref)}</span>` : ''}<em>${esc(fmtTime(m.at))}</em></div><div class="at-msg-t">${esc(m.text)}</div></div>`;
+  }
+  function atlasReportDetails(a) {
+    if (!a || !a.report) return '<div class="as-empty">该 Agent 还没交成果报告（旧格式报告可选，图谱卡片才是主角）。</div>';
+    const r = a.report;
+    return `<details class="at-report"><summary><span>成果报告 · ${esc(r.title)}</span><em>点开</em></summary><div class="at-report-b">${r.summary ? `<p>${esc(r.summary)}</p>` : ''}${(r.points && r.points.length) ? `<ul>${r.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}${(r.shots && r.shots.length) ? `<div class="as-shots">${r.shots.map((s, i) => `<img src="${esc(s)}" alt="报告截图 ${i + 1}" data-atlas-shot="${esc(s)}" loading="lazy">`).join('')}</div>` : ''}</div></details>`;
+  }
+  function atlasAgentCardHtml(a, feats, msgsN) {
+    const prog = Number.isFinite(Number(a.progress)) ? clamp(Math.round(Number(a.progress)), 0, 100) : 0;
+    const stTxt = a.status === 'working' ? '开工中' : a.status === 'disabled' ? '已停用' : '待命';
+    const sel = atlasSel === 'agent:' + a.id;
+    return `<div class="atlas-card at-agent${sel ? ' sel' : ''}" data-atlas-sel="agent:${esc(a.id)}" data-atlas-agent="${esc(a.id)}" style="--ac:${esc(a.color || authorColor(a.name))}">
+      <div class="at-agent-h"><span class="at-av">${esc(a.glyph || a.name.slice(0, 1))}</span><div class="at-agent-t"><b>${esc(a.name)}</b><span class="at-cat">${esc(agentCat(a))}</span></div></div>
+      <div class="at-doing">${a.doing ? esc(a.doing) : '（还没写正在做啥）'}</div>
+      ${(a.status === 'working' || prog > 0) ? `<div class="at-prog"><i style="width:${prog}%;background:${esc(a.color || '#5B4BD6')}"></i><span>${prog}%</span></div>` : ''}
+      <div class="at-agent-f"><span class="at-mini-pill">${stTxt}</span><span class="at-mini">功能 ${feats.length}</span>${msgsN ? `<span class="at-mini v">通讯 ×${msgsN}</span>` : ''}</div>
+    </div>`;
+  }
+  function atlasFeatureCardHtml(n, kids, shared) {
+    const own = n.owner || '';
+    const sel = atlasSel === 'node:' + n.id;
+    const kc = { code: 0, mock: 0, result: 0 };
+    for (const k of kids || []) kc[k.kind] = (kc[k.kind] || 0) + 1;
+    return `<div class="atlas-card at-feature${sel ? ' sel' : ''}${shared ? ' shared' : ''}" data-atlas-sel="node:${esc(n.id)}" data-atlas-node="${esc(n.id)}" data-atlas-owner="${esc(own)}" style="--ac:${esc(authorColor(own))}">
+      <div class="at-fh"><span class="at-kind k-feature">${ATLAS_KI.feature} 功能</span><span class="at-pill f-${esc(n.status || 'doing')}">${esc(ATLAS_FS[n.status] || n.status || '')}</span></div>
+      <div class="at-title">${esc(n.title)}</div>
+      <div class="at-sum">${esc(n.summary || '')}</div>
+      <div class="at-chips">${own ? `${authorAvatar(own, 'xs')}<span class="at-own">${esc(own)}</span>` : '<span class="at-own muted">未指定负责人</span>'}
+        ${kc.code ? `<span class="at-chip c-code">〈/〉${kc.code}</span>` : ''}${kc.mock ? `<span class="at-chip c-mock">◧${kc.mock}</span>` : ''}${kc.result ? `<span class="at-chip c-result">▣${kc.result}</span>` : ''}</div>
+      ${shared ? `<div class="at-share-line">共享功能 · ${esc(shared.join(' ⇄ '))}</div>` : ''}
+    </div>`;
+  }
+  function atlasCodeCardHtml(n, shared) {
+    const sel = atlasSel === 'node:' + n.id;
+    const owners = shared || (n.owner ? [n.owner] : []);
+    return `<div class="atlas-card at-code${sel ? ' sel' : ''}${shared ? ' shared' : ''}" data-atlas-sel="node:${esc(n.id)}" data-atlas-node="${esc(n.id)}">
+      <div class="at-ch"><span class="at-kind k-code">${ATLAS_KI.code} 代码块</span><span class="at-change ${esc(n.change || 'edit')}">${esc(ATLAS_CH[n.change] || n.change || '修改')}</span><span class="at-owns">${owners.map((o) => authorAvatar(o, 'xs')).join('')}</span></div>
+      <div class="at-code-path" title="${esc(n.path || '')}">${esc(shortAtlasPath(n.path || '', 30))}</div>
+      <div class="at-role">${esc(n.role || '')}</div>
+      <div class="at-card-f">${shared ? '<span class="at-share-tag">共享 · 待分工</span>' : '<span class="at-hint">点开看代码块</span>'}${n.points && n.points.length ? `<span class="at-mini">${n.points.length} 个改动点</span>` : ''}</div>
+    </div>`;
+  }
+  function atlasMockCardHtml(n, shared) {
+    const sel = atlasSel === 'node:' + n.id;
+    return `<div class="atlas-card at-mock${sel ? ' sel' : ''}${shared ? ' shared' : ''}" data-atlas-sel="node:${esc(n.id)}" data-atlas-node="${esc(n.id)}">
+      <div class="at-thumb">${n.html ? `<iframe class="at-mini-frame" sandbox="allow-scripts" tabindex="-1" aria-hidden="true" srcdoc="${esc(n.html)}"></iframe>` : '<span class="at-thumb-ph">无 HTML</span>'}</div>
+      <div class="at-ch"><span class="at-kind k-mock">${ATLAS_KI.mock} 前端构想</span><span class="at-mini v">可交互 HTML</span></div>
+      <div class="at-title sm">${esc(n.title)}</div>
+      ${shared ? `<div class="at-share-line">共享 · ${esc(shared.join(' ⇄ '))}</div>` : ''}
+    </div>`;
+  }
+  function atlasResultCardHtml(n, shared) {
+    const sel = atlasSel === 'node:' + n.id;
+    const vd = n.verdict || 'pending';
+    return `<div class="atlas-card at-result${sel ? ' sel' : ''}${shared ? ' shared' : ''}" data-atlas-sel="node:${esc(n.id)}" data-atlas-node="${esc(n.id)}">
+      <div class="at-cmp">
+        <div class="at-cmp-cell">${n.asset ? `<img src="${esc(n.asset)}" alt="构想图" loading="lazy">` : '<span class="at-thumb-ph">构想图</span>'}<i>构想</i></div>
+        <div class="at-cmp-cell">${n.actual ? `<img src="${esc(n.actual)}" alt="实拍图" loading="lazy">` : '<span class="at-thumb-ph">实拍</span>'}<i>实拍</i></div>
+      </div>
+      <div class="at-ch"><span class="at-kind k-result">${ATLAS_KI.result} 对照</span><span class="at-verdict ${esc(vd)}">${esc(ATLAS_VD[vd] || vd)}</span></div>
+      <div class="at-title sm">${esc(n.title)}</div>
+      ${shared ? `<div class="at-share-line">共享 · ${esc(shared.join(' ⇄ '))}</div>` : ''}
+    </div>`;
+  }
+  function openAtlasPanel() {
+    if (!PJ || !S) { toast('先进入一个项目'); return; }
+    atlasOpen = true;
+    els.atlasPanel?.classList.remove('hidden');
+    renderAtlasPanel({ layout: true });
+  }
+  function closeAtlasPanel() {
+    atlasOpen = false;
+    els.atlasPanel?.classList.add('hidden');
+    if (els.atlasLinks) els.atlasLinks.innerHTML = '';
+  }
+  function selectAtlas(sel) {
+    if (!sel) return;
+    atlasSel = sel;
+    if (!atlasOpen) return;
+    $$('.atlas-card', els.atlasCols).forEach((el) => { const key = el.dataset.atlasAgent ? 'agent:' + el.dataset.atlasAgent : 'node:' + el.dataset.atlasNode; el.classList.toggle('sel', key === sel); });
+    renderAtlasSide();
+    const hit = els.atlasCols.querySelector(`.atlas-card[data-atlas-sel="${sel.replace(/"/g, '\\"')}"]`);
+    if (hit && hit.scrollIntoView) { try { hit.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch { /* 忽略 */ } }
+  }
+  function renderAtlasPanel() {
+    if (!atlasOpen || !S || !PJ || !els.atlasCols) return;
+    const { nodes, links, byId } = atlasData();
+    const shared = atlasSharedMap(nodes, links);
+    const feats = nodes.filter((n) => n.kind === 'feature');
+    const arts = nodes.filter((n) => n.kind !== 'feature');
+    const roster = S.roster || [];
+    if (!atlasSel || (String(atlasSel).startsWith('node:') && !byId.has(atlasSel.slice(5))) || (String(atlasSel).startsWith('agent:') && !roster.some((a) => 'agent:' + a.id === atlasSel))) {
+      atlasSel = feats.length ? 'node:' + feats[0].id : (nodes.length ? 'node:' + nodes[0].id : (roster.length ? 'agent:' + roster[0].id : null));
+    }
+    const nC = arts.filter((n) => n.kind === 'code').length, nM = arts.filter((n) => n.kind === 'mock').length, nR = arts.filter((n) => n.kind === 'result').length;
+    if (els.atlasSub) els.atlasSub.textContent = `《${PJ.name}》· 先看骨架与连线，点卡片才看代码 / 构想 / 对照细节`;
+    if (els.atlasStats) els.atlasStats.innerHTML =
+      `<span class="as-stat"><i class="dot f"></i>功能 <b>${feats.length}</b><em>构想 ${feats.filter((n) => n.status === 'idea').length} · 开发 ${feats.filter((n) => n.status === 'doing' || n.status === 'compare').length} · 落地 ${feats.filter((n) => n.status === 'done').length}</em></span>`
+      + `<span class="as-stat"><i class="dot c"></i>代码块 <b>${nC}</b>${nC ? `<em>新建 ${arts.filter((n) => n.kind === 'code' && n.change === 'new').length} · 修改 ${arts.filter((n) => n.kind === 'code' && n.change === 'edit').length}</em>` : ''}</span>`
+      + `<span class="as-stat"><i class="dot m"></i>前端构想 <b>${nM}</b></span>`
+      + `<span class="as-stat"><i class="dot r"></i>实拍对照 <b>${nR}</b>${nR ? `<em>对齐 ${arts.filter((n) => n.kind === 'result' && n.verdict === 'aligned').length} · 差异 ${arts.filter((n) => n.kind === 'result' && n.verdict === 'diff').length}</em>` : ''}</span>`
+      + `<span class="as-stat${shared.size ? ' hot' : ''}"><i class="dot s"></i>共享点 <b>${shared.size}</b></span>`
+      + `<span class="as-stat"><i class="dot v"></i>通讯 <b>${atlasMsgs().length}</b></span>`;
+    if (!nodes.length) {
+      els.atlasCols.innerHTML = `<div class="atlas-empty"><b>架构图谱还是空的。</b><br>让 Agent 按内置模板建卡片再连起来（表面永远只有短句，细节点开才看）：<br><code>atlas.node {kind:"feature", title, summary:"一句话功能"}</code> → <code>atlas.node {kind:"code", title, path, role, code}</code> / <code>kind:"mock"（可交互 HTML）</code> / <code>kind:"result"（构想图 + 实拍图）</code> → <code>atlas.link {from: 功能id, to: 落地卡id}</code>；协作对齐用 <code>agent.msg {to, ref: 卡片id, text: "我改…你改…"}</code>。</div>`;
+      els.atlasLinks.innerHTML = '';
+      renderAtlasSide();
+      return;
+    }
+    const agents = roster.length ? roster : Array.from(new Set(nodes.map((n) => n.owner).filter(Boolean))).map((name) => ({ id: 'x_' + name, name, category: '通用', status: 'idle' }));
+    const kidsOf = new Map();
+    for (const l of links) { if (!kidsOf.has(l.from)) kidsOf.set(l.from, []); kidsOf.get(l.from).push(l.to); }
+    const featOrder = feats.slice().sort((a, b) => {
+      const ia = agents.findIndex((x) => x.name === a.owner), ib = agents.findIndex((x) => x.name === b.owner);
+      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+    });
+    const artOrder = []; const seenArt = new Set();
+    for (const f of featOrder) for (const k of kidsOf.get(f.id) || []) { const t = byId.get(k); if (t && t.kind !== 'feature' && !seenArt.has(t.id)) { seenArt.add(t.id); artOrder.push(t.id); } }
+    for (const a of arts) if (!seenArt.has(a.id)) { seenArt.add(a.id); artOrder.push(a.id); }
+    const msgs = atlasMsgs();
+    const msgPairs = new Map();
+    for (const m of msgs) { if (!m.from || !m.to || m.to === '主人' || m.to === '*') continue; const k = [m.from, m.to].sort().join('|'); msgPairs.set(k, (msgPairs.get(k) || 0) + 1); }
+    const agentMsgs = (a) => msgs.filter((m) => m.from === a.name || m.to === a.name).length;
+    els.atlasCols.innerHTML = `
+      <div class="atlas-col atlas-c-agents" data-col="agents"><div class="atlas-col-h">谁 · 工位</div>${agents.map((a) => atlasAgentCardHtml(a, featOrder.filter((f) => f.owner === a.name), agentMsgs(a))).join('')}</div>
+      <div class="atlas-col atlas-c-features" data-col="features"><div class="atlas-col-h">要干的功能 <em>一张卡 = 一句话</em></div>${featOrder.map((f) => atlasFeatureCardHtml(f, (kidsOf.get(f.id) || []).map((id) => byId.get(id)).filter((x) => x && x.kind !== 'feature'), shared.get(f.id) || null)).join('')}${featOrder.length ? '' : '<div class="atlas-empty sm">还没有功能卡</div>'}</div>
+      <div class="atlas-col atlas-c-arts" data-col="arts"><div class="atlas-col-h">怎么落地 · 点开看细节 <em>代码块 / 可交互构想 / 实拍对照</em></div>${artOrder.map((id) => { const n = byId.get(id); return n.kind === 'code' ? atlasCodeCardHtml(n, shared.get(n.id) || null) : n.kind === 'mock' ? atlasMockCardHtml(n, shared.get(n.id) || null) : atlasResultCardHtml(n, shared.get(n.id) || null); }).join('')}${artOrder.length ? '' : '<div class="atlas-empty sm">还没有代码块 / 构想 / 对照卡</div>'}</div>`;
+    atlasStageState = { featOrder: featOrder.map((f) => f.id), featOwner: Object.fromEntries(featOrder.map((f) => [f.id, f.owner || ''])), artOrder, kidsOf, kinds: Object.fromEntries(nodes.map((n) => [n.id, n.kind])), agents: agents.map((a) => ({ id: a.id, name: a.name, color: a.color || authorColor(a.name) })), pairKeys: Array.from(msgPairs.keys()).filter((k) => { const [x, y] = k.split('|'); return agents.some((a) => a.name === x) && agents.some((a) => a.name === y); }), msgPairs, links };
+    renderAtlasSide();
+    requestAnimationFrame(() => { if (atlasOpen) layoutAtlas(); });
+    setTimeout(() => { if (atlasOpen) layoutAtlas(); }, 90);
+  }
+  function renderAtlasSide() {
+    if (!els.atlasSide || !S) return;
+    const { nodes, links, byId } = atlasData();
+    const shared = atlasSharedMap(nodes, links);
+    const msgs = atlasMsgs();
+    const sid = String(atlasSel || '');
+    const ownersChips = (names) => `<div class="as-owners">${names.map((nm) => `<button class="as-own" data-atlas-agent="${esc(rosterByName(nm) ? rosterByName(nm).id : '')}" title="看 ${esc(nm)} 工位"><span class="by-av xs" style="background:${esc(authorColor(nm))}">${esc(authorGlyph(nm))}</span><b>${esc(nm)}</b></button>`).join('')}</div>`;
+    const frow = (f) => `<button class="as-item" data-atlas-goto="node:${esc(f.id)}"><span class="as-ico k-feature">${ATLAS_KI.feature}</span><b>${esc(f.title)}</b><em>${esc(ATLAS_FS[f.status] || '')}</em></button>`;
+    const orow = (o) => `<button class="as-item" data-atlas-goto="node:${esc(o.id)}"><span class="as-ico k-${esc(o.kind)}">${ATLAS_KI[o.kind] || '·'}</span><b>${esc(o.title)}</b><em>${o.kind === 'code' ? esc(ATLAS_CH[o.change] || '') : o.kind === 'result' ? esc(ATLAS_VD[o.verdict] || '') : '可交互'}</em></button>`;
+    const pointsHtml = (pts, label) => (pts && pts.length ? `<div class="as-sec-h">${label} <span>${pts.length}</span></div><ul class="as-points">${pts.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '');
+    const threadHtml = (n, list) => `<div class="as-sec-h">卡片下的协作通讯 <span>${list.length}</span></div>${list.length ? list.slice(-10).map((m) => atlasMsgHtml(m)).join('') : `<div class="as-empty">还没有通讯。用 <code>agent.msg {to:"协作方", ref:"${esc(n.id)}", text:"我改…你改…"}</code> 挂到这张卡。</div>`}`;
+    const shareWarn = (label, n, own) => `<div class="as-share-warn"><b>${label} · 共享 ${own.length} 人</b><span>${own.map(esc).join(' ⇄ ')} 都牵到它：先 <code>agent.msg {ref:"${esc(n.id)}"}</code> 对齐各自改哪一段再动手。</span></div>`;
+    const nodeFoot = (n) => `<div class="as-foot">${n.owner ? `<button class="btn" data-atlas-agent="${esc(rosterByName(n.owner) ? rosterByName(n.owner).id : '')}">看负责人 ${esc(n.owner)}</button>` : ''}<button class="btn ghost" data-open-outputs="1" data-out-author="${esc(n.owner || 'all')}">看项目产出</button></div>`;
+
+    if (sid.startsWith('agent:')) {
+      const a = ((S && S.roster) || []).find((x) => x.id === sid.slice(6));
+      if (!a) { els.atlasSide.innerHTML = '<div class="as-empty">找不到这个工位。</div>'; return; }
+      const feats = nodes.filter((n) => n.kind === 'feature' && n.owner === a.name);
+      const mine = msgs.filter((m) => m.from === a.name || m.to === a.name).slice(-8);
+      const wt = (a.worktree && Array.isArray(a.worktree.paths)) ? a.worktree.paths : [];
+      const wtRooms = ((a.worktree && a.worktree.rooms) || []).map((rid) => { const rr = (S.rooms || []).find((r) => r.id === rid); return rr ? rr.name : rid; });
+      els.atlasSide.innerHTML = `
+        <div class="as-head"><span class="at-av lg" style="background:${esc(a.color || authorColor(a.name))}">${esc(a.glyph || a.name.slice(0, 1))}</span><div class="as-head-t"><b>${esc(a.name)}</b><span class="at-cat">${esc(agentCat(a))}</span><em>${esc(a.role || '协作 Agent')}</em></div><button class="ghost-ic" data-atlas-side-close title="收起详情">×</button></div>
+        <div class="as-doing">${a.doing ? esc(a.doing) : '还没写正在做啥（agent.update {doing}）'}</div>
+        <div class="as-kv"><span>工作树路径</span><code>${wt.length ? wt.map(esc).join('<br>') : '—'}</code></div>
+        <div class="as-kv"><span>工作区</span><code>${wtRooms.length ? wtRooms.map(esc).join('、') : '—'}</code></div>
+        <div class="as-sec-h">它的功能卡 <span>${feats.length}</span></div>
+        ${feats.length ? feats.map(frow).join('') : '<div class="as-empty">还没建功能卡。让它在开工时用 <code>atlas.node {kind:"feature", title, summary}</code> 挂一张。</div>'}
+        <div class="as-sec-h">与它相关的通讯 <span>${mine.length}</span></div>
+        ${mine.length ? mine.map((m) => atlasMsgHtml(m)).join('') : `<div class="as-empty">暂无通讯。协作时用 <code>agent.msg {from:"${esc(a.name)}", to:"…", ref:"卡片id", text:"我改…你改…"}</code>。</div>`}
+        <div class="as-sec-h">成果报告（折叠）</div>${atlasReportDetails(a)}
+        <div class="as-foot"><button class="btn" data-open-outputs="1" data-out-author="${esc(a.name)}">看它的产出</button></div>`;
+      return;
+    }
+    const n = sid.startsWith('node:') ? byId.get(sid.slice(5)) : null;
+    if (!n) { els.atlasSide.innerHTML = '<div class="as-empty">点左侧任何一张卡片，这里显示细节（代码位置与片段 / 可交互构想 / 实拍对照 / 卡片下的通讯）。</div>'; return; }
+    const shareOwn = shared.get(n.id) || [];
+    const ownNames = shareOwn.length ? shareOwn : (n.owner ? [n.owner] : []);
+    const refMsgs = msgs.filter((m) => m.ref === n.id);
+    const parents = links.filter((l) => l.to === n.id && byId.get(l.from) && byId.get(l.from).kind === 'feature').map((l) => byId.get(l.from));
+    const kindTag = `<span class="at-kind k-${esc(n.kind)}">${ATLAS_KI[n.kind]} ${esc(ATLAS_KL[n.kind] || n.kind)}</span>`;
+    let body = '';
+    if (n.kind === 'feature') {
+      const kids = (links.filter((l) => l.from === n.id).map((l) => byId.get(l.to))).filter((x) => x && x.kind !== 'feature');
+      body = `${ownNames.length ? ownersChips(ownNames) : ''}${shareOwn.length ? shareWarn('共享功能', n, shareOwn) : ''}
+        ${pointsHtml(n.points, '验收点')}
+        <div class="as-sec-h">牵到的落地卡 <span>${kids.length}</span></div>
+        ${kids.length ? kids.map(orow).join('') : '<div class="as-empty">还没连线：<code>atlas.link {from:"' + esc(n.id) + '", to: 代码块/构想/对照 id}</code></div>'}
+        ${threadHtml(n, refMsgs)}
+        ${atlasReportDetails(rosterByName(n.owner))}
+        ${nodeFoot(n)}`;
+    } else if (n.kind === 'code') {
+      const pathTxt = `${n.path || ''}${n.lines ? ':' + n.lines : ''}`;
+      body = `${ownNames.length ? ownersChips(ownNames) : ''}
+        <div class="as-codepath"><code>${esc(pathTxt)}</code><button class="at-copy" data-atlas-copy="${esc(pathTxt)}">复制</button></div>
+        ${n.role ? `<div class="as-role">${esc(n.role)}</div>` : ''}
+        ${shareOwn.length ? shareWarn('共享代码块', n, shareOwn) : ''}
+        ${n.code ? `<div class="as-sec-h">代码片段 <span>${esc(n.lang || 'code')}</span></div><pre class="as-pre"><code>${esc(n.code)}</code></pre>` : '<div class="as-empty">没附代码片段：卡片只给了位置和职责，要细节让负责 Agent 用 <code>atlas.node {id</code> + <code>code:"…"}</code> 补上。</div>'}
+        ${pointsHtml(n.points, '改动点')}
+        <div class="as-sec-h">它实现的功能 <span>${parents.length}</span></div>
+        ${parents.length ? parents.map(frow).join('') : '<div class="as-empty">还没有功能卡牵到它。</div>'}
+        ${threadHtml(n, refMsgs)}
+        ${nodeFoot(n)}`;
+    } else if (n.kind === 'mock') {
+      body = `${ownNames.length ? ownersChips(ownNames) : ''}
+        <div class="as-sec-h">可交互构想 <span>沙箱里直接点 / 拖 / 切换</span></div>
+        <iframe class="as-live" sandbox="allow-scripts" title="${esc(n.title)}" srcdoc="${esc(n.html || '')}"></iframe>
+        ${pointsHtml(n.points, '设计要点')}
+        <div class="as-sec-h">它服务的功能 <span>${parents.length}</span></div>
+        ${parents.length ? parents.map(frow).join('') : '<div class="as-empty">还没有功能卡牵到它。</div>'}
+        ${threadHtml(n, refMsgs)}
+        ${nodeFoot(n)}`;
+    } else {
+      body = `${ownNames.length ? ownersChips(ownNames) : ''}
+        <div class="as-cmp2">
+          <figure><img src="${esc(n.asset || '')}" alt="构想图" data-atlas-shot="${esc(n.asset || '')}" loading="lazy"><figcaption>构想图（设计口径）</figcaption></figure>
+          <figure><img src="${esc(n.actual || '')}" alt="实际产品实拍" data-atlas-shot="${esc(n.actual || '')}" loading="lazy"><figcaption>实际产品实拍</figcaption></figure>
+        </div>
+        ${pointsHtml(n.points, '差异点')}
+        <div class="as-sec-h">它对照的功能 <span>${parents.length}</span></div>
+        ${parents.length ? parents.map(frow).join('') : '<div class="as-empty">还没有功能卡牵到它。</div>'}
+        ${threadHtml(n, refMsgs)}
+        ${nodeFoot(n)}`;
+    }
+    els.atlasSide.innerHTML = `<div class="as-kindrow">${kindTag}${n.kind === 'feature' ? `<span class="at-pill f-${esc(n.status || 'doing')}">${esc(ATLAS_FS[n.status] || n.status || '')}</span>` : ''}${n.kind === 'code' ? `<span class="at-change ${esc(n.change || 'edit')}">${esc(ATLAS_CH[n.change] || n.change || '修改')}</span>` : ''}${n.kind === 'result' ? `<span class="at-verdict ${esc(n.verdict || 'pending')}">${esc(ATLAS_VD[n.verdict || 'pending'] || n.verdict)}</span>` : ''}<button class="ghost-ic" data-atlas-side-close title="收起详情">×</button></div>
+      <div class="as-title">${esc(n.title)}</div>${n.summary ? `<p class="as-sum">${esc(n.summary)}</p>` : ''}${body}`;
+  }
+  function layoutAtlas() {
+    if (!atlasOpen || !els.atlasStage || !els.atlasCols) return;
+    const stage = els.atlasStage, cols = els.atlasCols, svg = els.atlasLinks;
+    const colA = cols.querySelector('[data-col="agents"]'), colF = cols.querySelector('[data-col="features"]'), colR = cols.querySelector('[data-col="arts"]');
+    if (!colA || !colF || !colR) return;
+    const st = atlasStageState;
+    const cardsOf = (c) => Array.from(c.querySelectorAll(':scope > .atlas-card'));
+    const headH = (c) => { const h = c.querySelector('.atlas-col-h'); return h ? h.offsetHeight + 6 : 0; };
+    const aCards = cardsOf(colA), fCards = cardsOf(colF), rCards = cardsOf(colR);
+    for (const c of [colA, colF, colR]) { c.style.height = ''; cardsOf(c).forEach((el) => { el.style.position = ''; el.style.top = ''; el.style.left = ''; el.style.right = ''; }); }
+    const gap = 10;
+    const ha = headH(colA), hf = headH(colF), hr = headH(colR);
+    const aH = aCards.map((e) => e.offsetHeight), fH = fCards.map((e) => e.offsetHeight), rH = rCards.map((e) => e.offsetHeight);
+    const rPos = new Map(); let y = hr;
+    rCards.forEach((el, i) => { rPos.set(el, y); y += rH[i] + gap; });
+    const rBottom = y;
+    const resolve = (hs, desired, start) => {
+      const out = [];
+      for (let i = 0; i < hs.length; i++) {
+        let top = desired[i] == null ? (i ? out[i - 1] + hs[i - 1] + gap : start) : desired[i];
+        if (i) top = Math.max(top, out[i - 1] + hs[i - 1] + gap);
+        out.push(Math.max(start, top));
+      }
+      return out;
+    };
+    // 功能：对齐到其子卡中心
+    const fDesired = fCards.map((el) => {
+      const fid = el.dataset.atlasNode;
+      const kids = ((st && st.kidsOf.get(fid)) || []).map((id) => rCards.find((x) => x.dataset.atlasNode === id)).filter(Boolean);
+      if (!kids.length) return null;
+      const cs = kids.map((k) => rPos.get(k) + k.offsetHeight / 2);
+      return cs.reduce((a, b) => a + b, 0) / cs.length - el.offsetHeight / 2;
+    });
+    const fTops = resolve(fH, fDesired, hf);
+    const fPos = new Map(); fCards.forEach((el, i) => fPos.set(el, fTops[i]));
+    // 工位：对齐到自己功能卡中心
+    const aDesired = aCards.map((el) => {
+      const name = (st && st.agents.find((a) => a.id === el.dataset.atlasAgent) || {}).name;
+      const fs = fCards.filter((f) => st && st.featOwner[f.dataset.atlasNode] === name);
+      if (!fs.length) return null;
+      const cs = fs.map((f) => fPos.get(f) + f.offsetHeight / 2);
+      return cs.reduce((a, b) => a + b, 0) / cs.length - el.offsetHeight / 2;
+    });
+    const aTops = resolve(aH, aDesired, ha);
+    const aPos = new Map(); aCards.forEach((el, i) => aPos.set(el, aTops[i]));
+    // apply absolute
+    const apply = (c, cards, pos) => {
+      let bottom = 0;
+      cards.forEach((el) => { const t = pos.get(el); el.style.position = 'absolute'; el.style.top = t + 'px'; el.style.left = '0'; el.style.right = '0'; bottom = Math.max(bottom, t + el.offsetHeight); });
+      c.style.height = Math.max(bottom + 8, 40) + 'px';
+    };
+    apply(colR, rCards, rPos); apply(colF, fCards, fPos); apply(colA, aCards, aPos);
+    // 坐标（相对 stage 内容坐标）
+    const stRect = stage.getBoundingClientRect();
+    const boxOf = (el, col, top) => {
+      const cr = col.getBoundingClientRect();
+      const left = cr.left - stRect.left + stage.scrollLeft;
+      return { l: left, r: left + el.offsetWidth, cx: left + el.offsetWidth / 2, top: cr.top - stRect.top + stage.scrollTop + top, bottom: cr.top - stRect.top + stage.scrollTop + top + el.offsetHeight, cy: cr.top - stRect.top + stage.scrollTop + top + el.offsetHeight / 2 };
+    };
+    const aBox = new Map(), fBox = new Map(), rBox = new Map();
+    aCards.forEach((el, i) => aBox.set(el.dataset.atlasAgent, boxOf(el, colA, aTops[i])));
+    fCards.forEach((el, i) => fBox.set(el.dataset.atlasNode, boxOf(el, colF, fTops[i])));
+    rCards.forEach((el, i) => rBox.set(el.dataset.atlasNode, boxOf(el, colR, rPos.get(el))));
+    const W = Math.max(stage.clientWidth, cols.scrollWidth, 400), H = Math.max(colA.offsetHeight + ha, colF.offsetHeight + hf, colR.offsetHeight + hr, 120);
+    const paths = [];
+    const bez = (x1, y1, x2, y2, k) => { const dx = Math.max(24, Math.abs(x2 - x1) * (k || 0.45)); return `M${x1.toFixed(1)},${y1.toFixed(1)} C${(x1 + dx).toFixed(1)},${y1.toFixed(1)} ${(x2 - dx).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`; };
+    // agent → feature
+    if (st) for (const fid of st.featOrder) {
+      const fb = fBox.get(fid); if (!fb) continue;
+      const owner = st.featOwner[fid];
+      const ag = st.agents.find((a) => a.name === owner);
+      const ab = ag ? aBox.get(ag.id) : null; if (!ab) continue;
+      paths.push(`<path d="${bez(ab.r, ab.cy, fb.l, fb.cy, 0.4)}" fill="none" stroke="${esc(ag.color)}" stroke-width="1.5" opacity=".5"/>`);
+    }
+    // feature → artifact
+    const kindColor = { code: '#2F6FEB', mock: '#B85C8A', result: '#1D9E75' };
+    if (st) for (const fid of st.featOrder) {
+      const fb = fBox.get(fid); if (!fb) continue;
+      for (const kid of (st.kidsOf.get(fid) || [])) {
+        const rb = rBox.get(kid); if (!rb) continue;
+        const target = st.links && st.links.find((l) => l.from === fid && l.to === kid);
+        const col = kindColor[(st.kinds && st.kinds[kid]) || 'code'] || '#7A7568';
+        paths.push(`<path d="${bez(fb.r, fb.cy, rb.l, rb.cy, 0.42)}" fill="none" stroke="${col}" stroke-width="1.8" opacity=".75"/>`);
+        paths.push(`<circle cx="${fb.r.toFixed(1)}" cy="${fb.cy.toFixed(1)}" r="2.6" fill="${col}"/>`);
+      }
+    }
+    // feature → feature (depends)
+    if (st) for (const l of st.links || []) {
+      if (l.rel !== 'depends') continue;
+      const a = fBox.get(l.from), b = fBox.get(l.to); if (!a || !b) continue;
+      paths.push(`<path d="${bez(a.r, a.cy, b.r, b.cy, 0.25)}" fill="none" stroke="#9A9484" stroke-width="1.3" stroke-dasharray="4 3" opacity=".8"/>`);
+    }
+    // agent ↔ agent 通讯（左缘虚线弧）+ 标签
+    if (st) for (const key of st.pairKeys) {
+      const [n1, n2] = key.split('|');
+      const a1 = st.agents.find((x) => x.name === n1), a2 = st.agents.find((x) => x.name === n2);
+      const b1 = a1 ? aBox.get(a1.id) : null, b2 = a2 ? aBox.get(a2.id) : null; if (!b1 || !b2) continue;
+      const bx = Math.min(b1.l, b2.l) - 22;
+      const y1 = Math.min(b1.cy, b2.cy), y2 = Math.max(b1.cy, b2.cy);
+      paths.push(`<path d="M${b1.l.toFixed(1)},${b1.cy.toFixed(1)} C${bx.toFixed(1)},${b1.cy.toFixed(1)} ${bx.toFixed(1)},${b2.cy.toFixed(1)} ${b2.l.toFixed(1)},${b2.cy.toFixed(1)}" fill="none" stroke="#7C5CFC" stroke-width="1.5" stroke-dasharray="4 3" opacity=".8"/>`);
+      paths.push(`<text class="at-lbl" x="${(bx - 2).toFixed(1)}" y="${((y1 + y2) / 2).toFixed(1)}" text-anchor="end" fill="#6C5CE7">通讯 ×${st.msgPairs.get(key) || 0}</text>`);
+    }
+    if (svg) {
+      svg.setAttribute('width', W); svg.setAttribute('height', H);
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.style.width = W + 'px'; svg.style.height = H + 'px';
+      svg.innerHTML = paths.join('');
+    }
   }
   // ---------------------------------------------------------------- 产出总览面板（谁做的、确认了没、多了能筛）
   function openOutputsPanel(opts = {}) {
@@ -2362,6 +2734,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     els.btnNewLearnRoom.addEventListener('click', () => openNewRoom('learn'));
     if (els.btnOutputs) els.btnOutputs.addEventListener('click', () => { outQuery = ''; openOutputsPanel({ author: 'all', review: 'all' }); });
     if (els.outClose) els.outClose.addEventListener('click', closeOutputsPanel);
+    if (els.btnAtlas) els.btnAtlas.addEventListener('click', openAtlasPanel);
+    if (els.atlasClose) els.atlasClose.addEventListener('click', closeAtlasPanel);
+    if (els.atlasPanel) els.atlasPanel.addEventListener('pointerdown', (e) => { if (e.target === els.atlasPanel) closeAtlasPanel(); });
+    window.addEventListener('resize', () => { if (atlasOpen) layoutAtlas(); });
     if (els.outputsPanel) els.outputsPanel.addEventListener('pointerdown', (e) => { if (e.target === els.outputsPanel) closeOutputsPanel(); });
     if (els.outKind) els.outKind.addEventListener('change', () => { outKind = els.outKind.value || 'all'; renderOutputsPanel(); });
     if (els.outReview) els.outReview.addEventListener('change', () => { outReview = els.outReview.value || 'all'; renderOutputsPanel(); });
@@ -2490,13 +2866,14 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         return;
       }
       if (typing) {
-        if (e.key === 'Escape') { if (outputsOpen) closeOutputsPanel(); else if (comp) hideComposer(); else if (modalOpen) closeModal(); else t.blur(); return; }
+        if (e.key === 'Escape') { if (atlasOpen) closeAtlasPanel(); else if (outputsOpen) closeOutputsPanel(); else if (comp) hideComposer(); else if (modalOpen) closeModal(); else t.blur(); return; }
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
           if (t.id === 'cmp-ta') { e.preventDefault(); submitComposer(); }
           else if (t.id === 'doc-input') { e.preventDefault(); const doc = activeRoom().docs.find((d) => d.id === activeRoom().activeDocId); if (doc) docAppend(doc.id); }
         }
         return;
       }
+      if (atlasOpen) { if (e.key === 'Escape') closeAtlasPanel(); return; }
       if (outputsOpen) { if (e.key === 'Escape') closeOutputsPanel(); return; }
       if (modalOpen) { if (e.key === 'Escape') closeModal(); return; }
       const r = activeRoom(); const onCanvas = r && r.kind === 'canvas';
@@ -2599,6 +2976,12 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       const arTog = t.closest('[data-ar-toggle]'); if (arTog) { act(arTog.dataset.arDis === '1' ? 'agent.enable' : 'agent.disable', { id: arTog.dataset.arToggle }); return; }
       const oown = t.closest('[data-open-owner]'); if (oown) { if (railClosed) toggleRail(true); railView = null; renderRail(); const first = document.querySelector('#agent-rail .ar-ask.owner'); if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
       const oo = t.closest('[data-open-outputs]'); if (oo) { outQuery = ''; openOutputsPanel({ author: oo.dataset.outAuthor || 'all', review: oo.dataset.outReviewSet || 'all' }); return; }
+      const atA = t.closest('[data-atlas-agent]'); if (atA) { if (atA.dataset.atlasAgent) selectAtlas('agent:' + atA.dataset.atlasAgent); return; }
+      const atS = t.closest('[data-atlas-sel]'); if (atS) { selectAtlas(atS.dataset.atlasSel); return; }
+      const atG = t.closest('[data-atlas-goto]'); if (atG) { selectAtlas(atG.dataset.atlasGoto); return; }
+      const atC = t.closest('[data-atlas-copy]'); if (atC) { navigator.clipboard?.writeText(atC.dataset.atlasCopy || '').then(() => toast('已复制路径与行段')).catch(() => toast('复制失败')); return; }
+      const atX = t.closest('[data-atlas-side-close]'); if (atX) { atlasSel = null; if (atlasOpen) renderAtlasSide(); return; }
+      const atShot = t.closest('[data-atlas-shot]'); if (atShot) { showShot(atShot.dataset.atlasShot); return; }
       const oaf = t.closest('[data-out-filter]'); if (oaf) { outAuthor = oaf.dataset.outFilter || 'all'; renderOutputsPanel(); return; }
       const ofo = t.closest('[data-out-focus]'); if (ofo) { focusOutput(ofo.dataset.outFocus); return; }
       const orest = t.closest('[data-out-reset]'); if (orest) { outAuthor = 'all'; outKind = 'all'; outReview = 'all'; outQuery = ''; if (els.outSearch) els.outSearch.value = ''; if (els.outKind) els.outKind.value = 'all'; if (els.outReview) els.outReview.value = 'all'; renderOutputsPanel(); return; }

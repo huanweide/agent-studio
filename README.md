@@ -6,7 +6,7 @@
 
 **让人和 Agent 共用一块自由画布：零截图、零构建、直连操控。**
 
-[![Release](https://img.shields.io/badge/Release-v1.5.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.5.0)
+[![Release](https://img.shields.io/badge/Release-v1.6.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.6.0)
 [![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-秒启动)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-可验证能力与边界)
 [![MCP](https://img.shields.io/badge/MCP-13_Tools-2F6FEB?style=flat-square)](#-安装-agent-skill-与-mcp)
@@ -23,7 +23,7 @@
 
 ---
 
-它不是另一个聊天窗口。`agent-studio` 把每个项目存成本地明文目录，让**人的浏览器点击和 Agent 的 MCP / CLI 调用走同一条 `invoke()` 总线**——人直接在画布上比较、勾选、贴批注，Agent 读 `studio_ui` 和 `studio_feedback` 就能精准干活，不用截图也不靠复制粘贴传话。**多 Agent 并行时各守自己的工作树**：分类、路径/工作区声明、越界拦下并说明原因、对接即时生效待确认，协作不再互相踩。
+它不是另一个聊天窗口。`agent-studio` 把每个项目存成本地明文目录，让**人的浏览器点击和 Agent 的 MCP / CLI 调用走同一条 `invoke()` 总线**——人直接在画布上比较、勾选、贴批注，Agent 读 `studio_ui` 和 `studio_feedback` 就能精准干活，不用截图也不靠复制粘贴传话。**多 Agent 并行时各守自己的工作树**：分类、路径/工作区声明、越界拦下并说明原因、对接即时生效待确认，协作不再互相踩。**架构图谱让分工先于文字**：功能卡牵到代码块（短路径 + 干啥一句话）、可交互 HTML 构想与「构想 vs 实拍」对照卡，卡片表面只露短字段，点开才看路径行段、代码片段、大图与差异；同一代码块被两位 Agent 牵到，自动提醒双方用 `agent.msg` 对齐各自改哪一段。
 
 ## 按你的场景直接进
 
@@ -32,12 +32,34 @@
 | **想直观挑前端风格、别让 AI 瞎改工程** | 建 `review` 或 `studio` 项目 | Agent 在画布并排摆出可点击的沙箱 HTML 原型，你点 `✓ 保留` / `✕ 不行` 并写批注 |
 | **要做多 Agent 接手与架构梳理** | 建卡 → `edge.add` → `canvas.arrange` | 自动按拓扑分层排版、挂中文箭头标签、圈分区框，并一键导出 `studio_brief` |
 | **想顺便在项目里学习、看公式和思维导图** | 切到左侧蓝色「**学习区**」或 `study` 模板 | 完全离线渲染 Markdown 表格/代码块/公式 + 可缩放 SVG 导图 + 全屏独立查看页 |
+| **想一眼看懂谁在做啥、要改哪块代码、前端构想 vs 实际效果** | 顶栏「**图谱**」→ Agent 用 `atlas.node` 建卡、`atlas.link` 连线 | 三栏脑图：谁 → 功能 → 代码块 / 可交互构想 / 实拍对照；表面只露短字段，点开才看 `路径:行段`、代码片段、可交互 HTML、对照大图与差异；共享代码块自动提醒双方 `agent.msg` 对齐 |
 | **只想看 Agent 做到哪、不想估百分比** | 切到「**流程台**」 | Agent 自己调 `flow.check` 打勾（`✓`）推进的阶段清单，进度按完成项数真实展示 |
 | **多个 Agent 同时干活、怕互相覆盖** | 各工位用 `agent.update {category, worktree}` 声明分类与工作树 | 各自只写自己的路径与工作区；写到别人区域被 `409` 拦下并附解释与下一步建议；`agent.handoff` 即时生效·待确认；出错落「工作室提醒」 |
 
 ---
 
 ## 实机效果
+
+### 架构图谱：谁 → 功能 → 代码块 / 可交互构想 / 实拍对照（v1.6.0）
+
+<table>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src="docs/screenshots/atlas-main.png" alt="架构图谱三栏脑图：左列工位、中列功能卡、右列代码块/可交互构想/实拍对照卡，连线汇聚到共享代码块；右侧详情显示路径行段、代码片段、共享提醒与双方对齐通讯" />
+      <p><b>图谱主屏（点开才看细节）</b>：三栏「谁 → 要干的功能 → 怎么落地」；表面每张卡只留<b>标题 / 一句话 / 短路径 / 缩略图 / 负责人</b>与分类色，连线交代归属。当前选中 <code>public/styles.css</code> 共享代码块：右边才展开<b>完整 <code>路径:行段</code>、代码片段、改动点</b>，以及「共享 2 人（千惠 ⇄ 青砖）」提醒与卡片下的三条对齐通讯（谁改哪一段）。顶部统计条实时汇总：功能 / 代码块（新建·修改）/ 构想 / 对照（对齐·差异）/ 共享点 / 通讯。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/atlas-mock.png" alt="选中前端构想卡：右侧详情在沙箱 iframe 里直接运行可交互 HTML 构想，附设计要点与服务功能" />
+      <p><b>可交互前端构想</b>：<code>mock</code> 卡存的是真 HTML——表面只露缩略预览，点开在沙箱 iframe 里直接点/切/改；右侧同时列设计要点、服务哪个功能、卡片下通讯。</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/atlas-compare.png" alt="选中实拍对照卡：右侧并排展示构想设计稿与实际产品实拍截图，并列出差异点" />
+      <p><b>实拍对照（构想 vs 实际产品）</b>：<code>result</code> 卡并排两张图（构想稿 ｜ 实际产品实拍），标 <code>已对齐 / 有差异</code>，点开看大图与差异点——设计口径和落地效果不再靠一段字解释。</p>
+    </td>
+  </tr>
+</table>
 
 ### 多 Agent 协作秩序与产出归属（v1.5.0）
 
@@ -109,10 +131,11 @@
 | 能力项 | 实测规格 | 说明 |
 |---|---|---|
 | **运行时依赖** | `0` 个 npm 第三方包 | 纯 Node.js 18+ 原生 HTTP + 原生浏览器 JS/CSS（含离线公式与 Markdown 渲染器） |
-| **统一动作总线** | `64` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单、画布背景图/动图（`project.background`） |
+| **统一动作总线** | `73` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单、画布背景图/动图（`project.background`） |
 | **MCP 与 CLI** | `13` 个 MCP 工具 · `19` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`/`studio_board`，CLI 自带 `doctor` 与 `metrics`、`board`（一键白板截图+标注清单）、`bg`（画布背景） |
 | **权限与隔离** | **Agent 全权限（v1.2.0）** + `423` 锁文档硬门禁 + CSP 沙箱 | 原先「仅人」的动作对 Agent 全面开放（`mark.resolve`/`mark.reopen`、`doc.setStatus`、`room.delete`、`review.*`、`flow.start/pause/resume/reset`、`item.delete` 直接软删）；Agent 可删自己（`agent.leave` 不传 id）、可新增（`agent.update add:true`）、可代替人类操作（事件按 `actor=agent` 记账）；锁定的文档写入仍 `423`；`preview` 走 `sandbox allow-scripts` |
 | **工位与产出归属（v1.4.1）** | 顶栏头像即名字+正在做啥 · 右侧工位卡显示进度/所在卡/产出数 · 产出总览面板（按作者分组、类型/标记/搜索筛选、定位） | 每张卡与文档都带作者署名（`author`），保留/不行可选标记并记录 `reviewBy`；**成果不需要待确认**（无 pending），截图有就附、没有不强求；**只有 `agent.ask {to:"主人"}` 请主人决断时才亮红点+提示音**（标题 ●、侧栏「待决断」计数、协作栏高亮卡），普通标注/任务不打扰；侧栏「空间」分段筛选 + 项目脉搏（产出/待决断/批注/开工） |
+| **架构图谱（v1.6.0）** | 顶栏「图谱」三栏脑图 + 点开详情 | 四类内置卡片：`feature` 功能 / `code` 代码块（`path:lines` + 代码片段）/ `mock` 可交互 HTML 构想 / `result` 实拍对照（构想图 vs 实际产品截图）；表面只露短字段与缩略图，点开才看细节；`atlas.link` 连线，同卡被 ≥2 人牵到 → 自动共享点提醒 + `agent.msg` 对齐各自改哪段 |
 | **协作秩序（v1.5.0）** | 分类（统筹/前端/后端/策划/美术/测试/通用）+ 工作树 `worktree {paths, rooms}` + 越界 `409` | Agent 用 `agent.update` 声明自己负责的路径与工作区（自建区自动归入工作树）；写到别人的工作树 → `409` 带 `explain`/`hint` 并记一条工作室提醒；`agent.checkScope` 自查归属（自己/无主可写，别人/交接授权内可写）；对接 `agent.handoff` **即时生效、待确认**（`agent.handoffAck accept:true/false` 确认或退回还原）；任何失败动作都落「工作室提醒」（`studio_state.notices` / `notice.list` / `notice.ack`），协作栏显示提醒与对接单 |
 | **运行遥测与 CI** | `/api/metrics` + GitHub Actions | 内存实时统计 p50/p95 延迟与人机动作比，4xx/慢请求落盘；PR 自动跑 `lint` + `verify:ci` |
 | **内置大模型权重** | ❌ 不内置 | 作为工作空间与协议底座，接入你现有的 Antigravity / Claude Code / Codex / Cursor 等 Agent |

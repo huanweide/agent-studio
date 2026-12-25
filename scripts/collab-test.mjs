@@ -131,11 +131,94 @@ try {
   r = await act(pid, '乙', 'notice.list', {});
   assert.equal(r.j.result.notices.length, 0, '确认后未读清空');
 
+  // ---------- v1.6.0 架构图谱：四类卡片 / 连线 / 共享点提醒 / 卡片下通讯 ----------
+  // 纯函数：短路径、节点规范化、共享计算
+  assert.equal(C.shortPath('src/game/doll/attire.ts', 30), 'src/game/doll/attire.ts');
+  assert.match(C.shortPath('C:/Users/x/projects/very/deep/folder/public/styles.css', 24), /^…?\//);
+  const nn = C.normAtlasNode({ kind: 'code', title: '衣装状态机', path: 'src/game/doll/attire.ts', lines: '96-184', role: '衣装层状态与切换演算', code: 'x', status: 'done', summary: 'S', html: '<b>x</b>', verdict: 'aligned', points: ['a', 'b', 'c', 'd', 'e'] });
+  assert.equal(nn.kind, 'code'); assert.equal(nn.change, 'edit'); assert.equal(nn.status, ''); assert.equal(nn.html, ''); assert.equal(nn.verdict, ''); assert.equal(nn.points.length, 4);
+  const atMin = C.normAtlas({
+    nodes: [
+      { id: 'f1', kind: 'feature', title: 'F1', owner: '甲' },
+      { id: 'f2', kind: 'feature', title: 'F2', owner: '乙' },
+      { id: 'c1', kind: 'code', title: '代码块', path: 'a/b.ts', role: '干活' },
+    ],
+    links: [{ from: 'f1', to: 'c1' }, { from: 'f2', to: 'c1' }, { from: 'f1', to: 'nope' }, { from: 'f1', to: 'c1' }],
+  });
+  assert.equal(atMin.nodes.length, 3); assert.equal(atMin.links.length, 2, '重复/悬空连线被丢弃');
+  assert.equal(atMin.links[0].rel, 'implements');
+  const shMin = C.atlasShared(atMin, [{ name: '甲', status: 'working' }, { name: '乙', status: 'working' }]);
+  assert.equal(shMin.length, 1); assert.deepEqual(shMin[0].owners.sort(), ['甲', '乙'].sort());
+  const stMin2 = C.atlasStats(atMin, [{ name: '甲' }, { name: '乙' }]);
+  assert.equal(stMin2.features.total, 2); assert.equal(stMin2.codes.total, 1); assert.equal(stMin2.shared, 1);
+
+  // 端到端：建功能/代码/构想/对照，连线触发共享提醒，卡片下 agent.msg 对齐
+  r = await act(pid, '甲', 'atlas.node', { kind: 'feature', title: '衣装分层互动', summary: '三层衣装可换，切换即演算', status: 'doing', points: ['三层可换', '切换即演算'] });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  const fa = r.j.result.node;
+  assert.equal(fa.owner, '甲'); assert.equal(fa.summary, '三层衣装可换，切换即演算');
+  r = await act(pid, '甲', 'atlas.node', { kind: 'code', title: '衣装状态机', path: 'src/game/doll/attire.ts', lines: '96-184', role: '衣装层状态与切换演算', code: 'export function applyLayers() {}', points: ['attireLayers'] });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  const code = r.j.result.node;
+  assert.equal(code.owner, '甲'); assert.equal(code.change, 'edit');
+  r = await act(pid, '乙', 'atlas.node', { kind: 'feature', title: '共享样式变量', summary: '图谱卡片与主题变量共用样式段', status: 'doing' });
+  const fb = r.j.result.node; assert.equal(fb.owner, '乙');
+  r = await act(pid, '甲', 'atlas.link', { from: fa.id, to: code.id });
+  assert.equal(r.status, 200, JSON.stringify(r.j)); assert.equal(r.j.result.link.rel, 'implements');
+  r = await act(pid, '乙', 'atlas.link', { from: fb.id, to: code.id });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  assert.equal(r.j.result.shared.length, 1, '第二人牵到同一代码块 → 共享点');
+  assert.deepEqual(r.j.result.shared[0].owners.sort(), ['甲', '乙'].sort());
+  // 共享提醒发给两位
+  r = await act(pid, '乙', 'notice.list', {});
+  const shareNotice = r.j.result.notices.find((n) => n.kind === 'share');
+  assert.ok(shareNotice, '共享代码块应发工作室提醒'); assert.match(shareNotice.hint, /agent\.msg/);
+  r = await act(pid, '甲', 'notice.list', {});
+  assert.ok(r.j.result.notices.some((n) => n.kind === 'share'), '另一方也收到共享提醒');
+  // 卡片下通讯：乙 → 甲，ref=代码块 id
+  r = await act(pid, '乙', 'agent.msg', { to: '甲', ref: code.id, text: '我只加 .atlas-* 新段，不动 .ar-* 旧规则；主题变量归你改' });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  assert.equal(r.j.result.message.from, '乙'); assert.equal(r.j.result.message.to, '甲'); assert.equal(r.j.result.message.ref, code.id);
+  // 可交互构想（HTML）与实拍对照（两类图片）
+  r = await act(pid, '甲', 'atlas.node', { kind: 'mock', title: '衣装切换条 · 前端构想', summary: '三段切换 + 回执', html: '<!doctype html><button id="b">切换</button>', points: ['三段切换', '即时回执'] });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  const mock = r.j.result.node; assert.match(mock.html, /button/);
+  r = await act(pid, '甲', 'atlas.link', { from: fa.id, to: mock.id }); assert.equal(r.status, 200);
+  const up = await api('POST', `/api/projects/${pid}/upload`, { name: 'px.png', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=' });
+  assert.equal(up.status, 200); const assetUrl = up.j.url;
+  r = await act(pid, '甲', 'atlas.node', { kind: 'result', title: '衣装切换 · 构想 vs 实拍', asset: assetUrl, actual: assetUrl, verdict: 'diff', points: ['回执音偏晚 120ms'] });
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  const res = r.j.result.node; assert.equal(res.verdict, 'diff');
+  r = await act(pid, '甲', 'atlas.link', { from: fa.id, to: res.id }); assert.equal(r.status, 200);
+  // 校验：代码块卡缺 path / 构想卡缺 html / 对照卡无图 → 400
+  r = await act(pid, '甲', 'atlas.node', { kind: 'code', title: '坏卡', role: 'x' }); assert.equal(r.status, 400);
+  r = await act(pid, '甲', 'atlas.node', { kind: 'mock', title: '坏构想' }); assert.equal(r.status, 400);
+  r = await act(pid, '甲', 'atlas.node', { kind: 'result', title: '坏对照' }); assert.equal(r.status, 400);
+  r = await act(pid, '甲', 'agent.msg', { to: '甲', text: '自言自语' }); assert.equal(r.status, 400, '不能只给自己发通讯');
+  r = await act(pid, '甲', 'agent.msg', { to: '乙', ref: 'an_nope', text: 'x' }); assert.equal(r.status, 404, 'ref 必须指向真实卡片');
+  // 状态里能读到全部细节，统计与共享可算
+  st = await stateOf(pid);
+  assert.equal(st.atlas.nodes.length, 5);
+  assert.equal(st.atlas.links.length, 4);
+  assert.equal(st.messages.length, 1);
+  assert.equal(st.atlas.nodes.find((n) => n.id === code.id).lines, '96-184');
+  assert.match(st.atlas.nodes.find((n) => n.id === mock.id).html, /button/);
+  const man = (await api('GET', `/api/projects/${pid}/ui`)).j;
+  assert.ok(man.atlas && man.atlas.codes.total === 1 && man.atlas.shared === 1, 'studio_state 带图谱统计');
+  assert.ok(Array.isArray(man.atlasShared) && man.atlasShared.length === 1, 'studio_state 带共享点');
+  // 修改卡片（传 id 更新 verdict 与代码片段）
+  r = await act(pid, '甲', 'atlas.node', { id: res.id, verdict: 'aligned', points: ['已对齐'] });
+  assert.equal(r.status, 200); assert.equal(r.j.result.node.verdict, 'aligned'); assert.equal(r.j.result.node.asset, assetUrl, '更新不清空未改字段');
+  // 新动作进目录
+  const capsA = (await api('GET', '/api/capabilities')).j.capabilities.map((c) => c.action);
+  for (const must of ['atlas.node', 'atlas.link', 'atlas.unlink', 'atlas.remove', 'agent.msg']) assert.ok(capsA.includes(must), '缺少动作 ' + must);
+
   // 新动作进动作目录
   const caps = (await api('GET', '/api/capabilities')).j.capabilities.map((c) => c.action);
   for (const must of ['agent.handoff', 'agent.handoffAck', 'agent.checkScope', 'notice.list', 'notice.ack']) assert.ok(caps.includes(must), '缺少动作 ' + must);
   await api('DELETE', `/api/projects/${pid}`);
   console.log('PASS 端到端：分类/工作树冲突/越界409+提醒/自查归属/即时对接+待确认/退回还原/提醒已读');
+  console.log('PASS 架构图谱：四类卡片(功能/代码块/可交互构想/实拍对照)/连线/共享点提醒/卡片下通讯/校验');
 } finally {
   server.close();
   if (server.closeAllConnections) { try { server.closeAllConnections(); } catch {} }
