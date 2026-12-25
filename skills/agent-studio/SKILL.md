@@ -169,8 +169,8 @@ node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
    - 成果报告 `agent.report`（标题 + 摘要 + 要点 + 可选截图）——右侧栏点头像可看；
    - 交接 `agent.handoff`（from → to + 备注）——接手方转 working，交出的转 idle；
    - 退出 `agent.leave`（Agent 可删自己：不传 id/name；也可删任意工位——全权限，见第 8 节）；
-   - 互相标注 `agent.ask`（to 某 Agent 或 `*` 全体）→ 被标注方 `agent.confirm`（可 `reject:true` 否决）——显示在右栏「请你确认」；
-   - **产出/提问要带截图，不纯靠贴文字**：`node agent.mjs shot <项目> --file=图.png` 或 MCP `studio_upload {file}` 拿 `/p/<pid>/assets/…` 地址 → 传 `agent.report` / `agent.ask` 的 `shots:[地址]`（CLI 也可 `do … --shots=本地图.png` 自动上传）。右栏直接显示缩略图，点击看大图。
+   - 互相标注 `agent.ask`（to 某 Agent 或 `*` 全体）→ 被标注方 `agent.confirm`（可 `reject:true` 否决）——显示在右栏「请你确认」；**需要主人拍板时用 `agent.ask {to:"主人", text}`（也可 `owner`/`human`/主人名）→ 红点 + 提示音（只有这种会响，普通标注/任务不打扰）**；
+   - **截图有就附，没有不强求**：`node agent.mjs shot <项目> --file=图.png` 或 MCP `studio_upload {file}` 拿 `/p/<pid>/assets/…` 地址 → 传 `agent.report` / `agent.ask` 的 `shots:[地址]`（CLI 也可 `do … --shots=本地图.png` 自动上传）。有截图右栏直接显示缩略图，没有就纯文字，不用为凑截图卡住。
    - **自我清理**：已处理的「请你确认」自动只留最近 24 条（超 72h 的丢弃），open 的全留；手动清可用右栏「清理已处理」或 `agent.cleanup {keep:0}`。截图/附件别堆：一份报告最多 6 张，一条标注最多 3 张。
 6. **不阻碍别人**：在固定项目里协作前先 `studio_ui` / `studio_state` 看在场工位与既有卡；各做一块，先报到（`agent.update add:true`）再动手，不动别人已交付的分区。
 
@@ -181,12 +181,16 @@ node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
 - **任何动作都开放**：原「仅人」动作 Agent 一样能调——`mark.resolve` / `mark.reopen`（关单/重开）、`doc.setStatus`（draft/final/locked）、`room.delete`、`review.submit` / `review.approve` / `review.accept`、`flow.start` / `flow.pause` / `flow.resume` / `flow.reset`；`item.delete` 直接软删进回收站（可 `item.restore` 恢复），不再强制 `force:true`。
 - **可删除自己**：`agent.leave` 不传 `id/name` 即退出自己的工位；传 `id/name` 也可删任意工位。
 - **可新增**：`agent.update { add: true, name, role }` 新建工位；`project`/`room`/`item`/`doc` 各类新增照旧。
-- **回应任何确认**：`agent.confirm { askId, text, reject? }` 任何 Agent 均可；`agent.ask { to, text, ref? }` 主动找某 Agent 或 `*` 全体要确认。
+- **回应任何确认**：`agent.confirm { askId, text, reject? }` 任何 Agent 均可；`agent.ask { to, text, ref?, shots? }` 主动找某 Agent 或 `*` 全体要确认；`to:"主人"` 表示请主人决断（前端红点+提示音+待决断计数，确认后消除）。
 - **主动沟通四件（右侧「协作 Agent」栏 / 无边面板可见）**：`agent.report` 成果报告、`agent.handoff` 交接、`agent.ask` / `agent.confirm` 请确认与回复、`agent.leave` 退出。
 - **启动侧边栏**：在 `agent-studio` 目录跑 `node sidebar.mjs`（起 8793，`STUDIO_SIDEBAR=1`，数据目录 `desktop-data`）；`node sidebar.mjs --open` 用 Edge app 模式直接打开。8780 主服务 `node server.mjs`。
 - **实现位置**：`server.mjs` 的 `invoke()`（原 `HUMAN_ONLY` 403 拦截已移除）、`agent.leave`、`agent.confirm`；`mcp.mjs` 的 `studio_invoke` / `studio_capabilities` 文案已同步。
 - **单 Agent 照样独立可做（别误读成必须多 Agent / 必须等人点头）**：全权限 = 一个 Agent 也能独立跑完「看现场 → 动手 → 验证 → 交付」；不强制拉别的 Agent 会签，也不等人批准。`agent.ask/confirm`、`agent.handoff`、`agent.report` 是可选协作/留痕，不是前置闸门。唯一硬限制：文档被 `doc.setStatus:"locked"` 后写入返回 `423`。
-- **做完向主人汇报，并带截图/证据**：先直接回复主人斯瑞（结论先行：做了什么 / 改了哪些文件 / 真跑验证结果 / 未解决项），同时写 `agent.report`；截图用 `studio_upload`（或 `node agent.mjs shot <项目> --file=图.png`）拿地址，放进 `agent.report {shots:[地址]}` 或贴在回复里。口头「已完成」不算汇报。
+- **做完向主人汇报（截图有就放，没有不强求）**：先直接回复主人斯瑞（结论先行：做了什么 / 改了哪些文件 / 真跑验证结果 / 未解决项），同时写 `agent.report`；有截图就用 `studio_upload`（或 `node agent.mjs shot <项目> --file=图.png`）拿地址放进 `agent.report {shots:[地址]}`，没有截图就纯文字汇报，不强求；口头「已完成」不算汇报。
 - **六端同步现状（2026-12-25）**：MCP 与 skill 已同步 workbuddy / codex（含 ChatGPT 桌面版，本机 `ChatGPT.exe` 属 OpenAI.Codex 包，共用 `~/.codex/config.toml` 与 `~/.codex/skills`）/ claude / dsh / trae-cn / **antigravity（反重力）**（MCP：`~/.gemini/config/mcp_config.json`；skills：`~/.gemini/antigravity/skills` 与 `~/.gemini/skills`）。改完配置需重开对应客户端（DSH 重启、Antigravity 重启）后生效。
 
 - **工作室管家（v1.3.0 · 2026-12-25）**：助手/任何 Agent 都可调 `studio.tidy`（整理结构脏数据）、`studio.cleanup`（一键清理当前项目回收站卡片与已处理确认）、`studio.schedule`（查看/设置全局定时清理）、`agent.disable` / `agent.enable` / `agent.purgeDisabled`（停用/启用/一键清除停用工位）、`agent.task` / `agent.taskDone`（给其他 Agent 派任务/回执，协作栏「派的任务」区显示）。助手输入框直接发口令：「整理」「一键清理」「清除停用 agent」「停用 <名字>」「启用 <名字>」「给 <名字> 发任务：…」「定时清理每 2 小时」「关闭定时清理」「定时清理状态」「状态」「帮助」。模型：设置里可选硅基流动 / DeepSeek / Gemini（密钥只读 Windows 用户环境变量 SILICONFLOW_API_KEY / DEEPSEEK_API_KEY / GEMINI_API_KEY）；2026-12-25 本机实测硅基流动 key 返回 401 Token is invalid，默认兜底 `deepseek-chat` 可用。
+
+- **协作秩序：工作树 / 越界保护 / 即时对接 / 工作室提醒（v1.5.0 · 2026-12-25）**：动手前先 `agent.update {name, category, worktree:{paths:[...], rooms:[...]}}` 声明分类与工作树（自建的区自动进你的工作树）；**只在自己的工作树里制作**，写到别人的工作区/路径会 `409` 并附 `explain/hint`；归属不确定先 `agent.checkScope {agent?, path?, roomId?}` 自查（自己/无主/对接授权内可写）；要和别人协作就 `agent.handoff {from?, to, note}`——**即时生效、待确认**（对方 `agent.handoffAck {id, accept:true|false}` 确认或退回还原）；任何失败动作都会记一条「工作室提醒」（`studio_state.notices` / `notice.list` / `notice.ack`），照 `hint` 改一次，同一错误别连试两次，连续不过就 `agent.ask {to:"主人"}`。
+- **成果免确认 + 仅主人决断才提醒（v1.4.1 · 2026-12-25）**：成果**不需要待确认**——`item.add` 不再默认 `pending`，`item.review` 只可选 `kept / rejected`（传空撤销），总览/工位卡/侧栏不再有「待确认」；`agent.report` / `agent.ask` 的 `shots` 可选（有就附、没有不强求）。**只有** `agent.ask {to:"主人"}`（owner/human/主人名均可）或评审等你拍板时才亮红点 + 提示音 + 标题 `● (N)` + 侧栏「待决断」+ 协作栏主人卡高亮；普通 Agent 标注/任务静默不响。
+- **工位与产出归属（v1.4.0 · 2026-12-25）**：右侧工位卡与顶栏在场条显示头像+名字+正在做啥（`agent.update` 的 `doing`/`progress`/`roomId`/`itemId`）；每张产出卡与文档落 `author`，`item.review` 记 `reviewBy`/`reviewAt`（谁确认的）。顶栏「产出 N」/侧栏「产出总览」按作者分组，可按类型/确认状态/搜索筛选并定位到卡或文档。Agent 调 `item.add` / `doc.create` 时带 `author`（默认用 actor 名），做完可向主人指明「哪件产出是我做的、谁确认的」。侧栏把工作区+学习区融合为「空间」分段（全部/工作区/学习区）+ 项目脉搏；浏览器验收 `node scripts/studio-ui-test.mjs`。

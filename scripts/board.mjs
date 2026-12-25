@@ -46,7 +46,7 @@ export function itemInsideZone(it, z) {
   return cx >= z.x && cx <= z.x + z.w && cy >= z.y && cy <= z.y + z.h;
 }
 
-/** 用户的处置结论（item.review）：kept 保留 / rejected 删除 / pending 待定。必须出现在清单里——看不到就是失职。 */
+/** 用户的处置标记（item.review，可选）：kept 保留 / rejected 删除；v1.4.1 起成果不再默认 pending（旧数据里的 pending 只按未标记对待）。 */
 export function reviewSummary(items) {
   const kept = items.filter((i) => i.review === 'kept');
   const rejected = items.filter((i) => i.review === 'rejected');
@@ -68,8 +68,8 @@ export function buildBoardDigest(state, roomId, opts = {}) {
   const out = [];
   out.push(`# 白板 · ${state.project?.name || state.name || ''}｜${room.name}（${items.length} 张卡）`);
   const rv = reviewSummary(items);
-  if (rv.kept.length || rv.rejected.length || rv.pending.length) {
-    out.push(`\n> 用户已处置：✓ 保留 ${rv.kept.length} 张 · ✗ 删除 ${rv.rejected.length} 张 · 待定 ${rv.pending.length} 张`);
+  if (rv.kept.length || rv.rejected.length) {
+    out.push(`\n> 用户已标记：✓ 保留 ${rv.kept.length} 张 · ✗ 删除 ${rv.rejected.length} 张`);
     if (rv.rejected.length) out.push(`> ✗ 删除：${rv.rejected.map((i) => oneLine(i.title || i.caption || i.text || '', 40)).join('；')}`);
   }
   for (const z of zones) {

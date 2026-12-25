@@ -124,7 +124,7 @@ studio-data/
       "title": "说明标题", "text": "便签/说明正文",   // note 用
       "caption": "图下说明",                          // image 用
       "ai": true, "by": "agent", "author": "小设", "role": "设计推理",
-      "review": "pending" | "kept" | "rejected",
+      "review": "kept" | "rejected",   // 可选标记；不写 = 未标记（成果不需要待确认）
       "deleted": false, "createdAt": "ISO"
   } ],
   "edges": [ { "id": "e_x", "from": "it_a", "to": "it_b", "kind": "derived" | "about" | "arrow", "by": "human" | "agent" } ],
@@ -140,7 +140,7 @@ studio-data/
 1. **item 是唯一可画对象**，两种：`image`（图卡 + caption）和 `note`（便签 / 模型说明卡）。
 2. **软删**：`deleted: true` 后页面隐藏，文件与数据保留，回收站可恢复；锚在它身上的批注、指向它的连线一并隐藏。只有人能删/恢复（LLM 默认不允许 `item.delete`，除非显式传 `force:true`）。
 3. **mark（批注）**：锚在卡片上（`itemId + dx/dy`，自动在已有批注下方错开）或画布空白点（`x/y`）。状态机 `open → old`（人关单）→ 可重开。Agent 的回复写进 `replies`，**不自动关单**，裁决权只属于人。
-4. **review（评审结论）**：`pending / kept / rejected`，卡片角标显示；人点「保留 / 不行」，LLM 也可以调 `item.review` 但要留痕。
+4. **review（可选标记）**：v1.4.1 起成果**不需要待确认**——`item.add` 不再默认写 `pending`；`review` 只保留 `kept / rejected` 两种可选标记（传空=撤销），卡片角标显示；旧数据里的 `pending` 一律按未标记处理。
 5. **来源标记**：`ai: true` 的卡片带 ✦；`by` 记 `human` / `agent`。
 6. 边三种：`derived`（产出生自锚点）、`about`（说明卡指向它评论的对象）、`arrow`（手动画的连线）。
 
@@ -243,7 +243,7 @@ studio-data/
 | 画布 | `item.add` | 加卡 `{kind:"note"\|"image", x,y,w,h, title,text,caption,asset, ai, author, role, anchorId?}`；不传坐标时自动找空位（锚点右侧优先） |
 | | `item.update` | 改标题/正文/说明/位置/尺寸/颜色 |
 | | `item.delete` / `item.restore` | 软删 / 恢复（Agent 调 delete 需 `force:true`） |
-| | `item.review` | 评审结论 `{id, verdict:"kept"\|"rejected"\|"pending"}` |
+| | `item.review` | 可选标记 `{id, verdict:"kept"\|"rejected"\|""}`（空=撤销标记） |
 | | `edge.add` / `edge.delete` | 连线 / 删线 |
 | | `mark.create` | 批注 `{text, itemId?}`（贴卡下自动错开）或 `{text, x, y}`（画布空白） |
 | | `mark.reply` / `mark.resolve` / `mark.reopen` | 线程：回复 / 关单（仅人）/ 重开（仅人） |
@@ -261,6 +261,12 @@ studio-data/
 | 工位 | `agent.update` | 登记/更新工位 `{id? 或 name, role?, glyph?, color?, status:"working"\|"idle", doing?, roomId?, itemId?, progress?, add?}` |
 
 **权限规则（服务端强制）**：
+
+**v1.5.0（2026-12-25）：协作秩序。** Agent 用 `agent.update` 设 `category`（统筹/前端/后端/策划/美术/测试/通用）与 `worktree {paths,rooms}`（自建区自动归入，增量可改）；路径/工作区重叠的声明返回 `409 工作树冲突`；Agent 写到别人的工作区/路径返回 `409 越界`（人永远可写，无主区域可写，对接授权内可写），响应带 `explain/hint/noticeId` 并写一条工作室提醒；`agent.checkScope {agent?,path?,roomId?}` 自查归属；`agent.handoff` 即时生效（接手方立刻拿到 doing/守卡/空间，状态「待确认」），`agent.handoffAck {id,accept}` 确认或退回并还原双方状态；`notice.list` / `notice.ack` 管理提醒（`studio_state` 带 `notices`/`handoffs`/`categories`）。
+
+**v1.4.1（2026-12-25）：成果免确认 + 仅主人决断才提醒。** 成果不再默认待确认（`item.add` 不写 `review`；`item.review` 仅可选 `kept/rejected`，空=撤销）；`agent.report` / `agent.ask` 的 `shots` 保持可选（有就附、没有不强求）；`agent.ask` 支持 `to:"主人"`（或 `owner`/`human`/主人名）→ 记为 `to:"owner"`，前端红点（`#owner-dot`、`#ar-open.has-decision`）+ 提示音 + 标题 `● (N)` + 侧栏「待决断」+ 协作栏 `ar-ask.owner` 高亮；普通 Agent 标注/任务不触发通知。
+
+**v1.4.0（2026-12-25）：前端口径升级。** 右侧工位卡/顶栏在场条显示 Agent 名字、正在做啥、进度、所在卡；卡片与文档记录 `author`，保留/不行写 `reviewBy`/`reviewAt`；新增「产出总览」面板（按作者分组，类型/确认状态/搜索筛选，定位到卡或文档）；侧栏把工作区/学习区融合为「空间」分段（全部/工作区/学习区）并加项目脉搏统计条。
 
 **v1.3.0（2026-12-25）：工作室管家。** 新增 `studio.tidy` / `studio.cleanup` / `studio.schedule` / `agent.disable` / `agent.enable` / `agent.purgeDisabled` / `agent.task` / `agent.taskDone` 八个动作；`/api/housekeeping`（GET 状态，POST `run|tidy|purge-disabled|config`）；`/api/projects/<pid>/assistant`（助手口令，走同一 `invoke()` 总线）；助手模型路由 `lib/llm.mjs`（硅基流动 / DeepSeek / Gemini），定时清理在服务内运行并持久化到 `studio-data/housekeeping.json`。
 

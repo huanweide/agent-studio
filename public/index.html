@@ -14,21 +14,32 @@
     <span class="sb-logo" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="8" r="3.6"/><circle cx="16" cy="16" r="3.6"/><path d="M10.6 10.6l2.8 2.8"/></svg>
     </span>
-    <div class="sb-title"><b>agent工作室</b><span>项目 · 工作区 · 批注</span></div>
+    <div class="sb-title"><b>agent工作室</b><span>项目 · 空间 · 产出</span></div>
     <button id="btn-collapse" class="ghost-ic" title="收起侧栏">‹</button>
   </div>
   <div class="sb-scroll">
+    <div id="sb-pulse" class="sb-pulse"></div>
     <div class="lp-sec">
       <div class="lp-h">项目 <button class="mini-btn" id="btn-new-project" title="新建项目">+ 新建</button></div>
       <div id="project-list"></div>
     </div>
-    <div class="lp-sec">
-      <div class="lp-h">工作区 <button class="mini-btn" id="btn-new-work-room" title="新建工作区">+ 新建</button></div>
-      <div id="room-list-work"></div>
-    </div>
-    <div class="lp-sec">
-      <div class="lp-h lp-h-learn">学习区 <button class="mini-btn" id="btn-new-learn-room" title="新建学习区">+ 新建</button></div>
-      <div id="room-list-learn"></div>
+    <div class="lp-sec lp-space">
+      <div class="lp-h">空间 <button class="mini-btn" id="btn-new-space-room" title="新建空间（工作区或学习区）">+ 新建</button></div>
+      <div class="lp-tabs" id="space-tabs" role="tablist" aria-label="空间分区筛选">
+        <button class="lp-tab on" data-space="all" role="tab">全部</button>
+        <button class="lp-tab" data-space="work" role="tab">工作区</button>
+        <button class="lp-tab" data-space="learn" role="tab">学习区</button>
+      </div>
+      <div class="lp-group" data-group="work">
+        <div class="lp-sub"><span>工作台</span><em>产出 · 规格 · 流程</em></div>
+        <div id="room-list-work"></div>
+      </div>
+      <div class="lp-group" data-group="learn">
+        <div class="lp-sub learn"><span>学习角</span><em>导图 · 讲义 · 沉淀</em></div>
+        <div id="room-list-learn"></div>
+      </div>
+      <button class="hidden" id="btn-new-work-room" aria-hidden="true" tabindex="-1"></button>
+      <button class="hidden" id="btn-new-learn-room" aria-hidden="true" tabindex="-1"></button>
     </div>
     <div id="room-panel"></div>
   </div>
@@ -60,6 +71,10 @@
       </button>
     </div>
     <div class="tb-right">
+      <button id="btn-outputs" class="tb-pill" title="产出总览：谁做了什么，一眼看清">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="7" height="7" rx="1.6"/><rect x="13.5" y="4" width="7" height="7" rx="1.6"/><rect x="3.5" y="13" width="7" height="7" rx="1.6"/><path d="M14 16.5h6M17 13.5v6"/></svg>
+        <span>产出</span><b id="btn-outputs-n"></b>
+      </button>
       <div id="agent-strip" class="float"></div>
     </div>
   </header>
@@ -108,7 +123,7 @@
   </header>
   <div id="ar-body" class="ar-body"></div>
 </aside>
-<button id="ar-open" class="float" title="展开协作 Agent 栏">协作</button>
+<button id="ar-open" class="float" title="展开协作 Agent 栏">协作<span id="owner-dot" class="owner-dot hidden"></span></button>
 
 <div id="popover" class="float hidden"></div>
 <div id="ctx-menu" class="float hidden"></div>
@@ -117,6 +132,34 @@
 <div id="drawer" class="float hidden"></div>
 <div id="modal" class="overlay hidden"><div class="dialog float"><button id="modal-x" class="ghost-ic dialog-x" title="关闭">×</button><div id="modal-body"></div></div></div>
 <div id="lightbox" class="overlay hidden"><img id="lb-img" alt=""><div id="lb-cap"></div></div>
+<div id="outputs-panel" class="overlay hidden" role="dialog" aria-label="产出总览">
+  <div class="out-shell float">
+    <header class="out-head">
+      <div class="out-headtitle"><b>产出总览</b><span id="out-sub" class="out-sub"></span></div>
+      <button id="out-close" class="ghost-ic" title="关闭">×</button>
+    </header>
+    <div class="out-bar">
+      <input id="out-search" type="search" placeholder="搜索产出：标题 / 作者 / 文字…" aria-label="搜索产出">
+      <select id="out-kind" aria-label="按类型筛选">
+        <option value="all">全部类型</option>
+        <option value="note">便签</option>
+        <option value="image">图片</option>
+        <option value="preview">交互页面</option>
+        <option value="svg">思维导图</option>
+        <option value="doc">文档</option>
+      </select>
+      <select id="out-review" aria-label="按确认标记筛选">
+        <option value="all">全部状态</option>
+        <option value="none">未标记（已交付）</option>
+        <option value="kept">已保留</option>
+        <option value="rejected">已否定</option>
+      </select>
+      <span id="out-count" class="out-count"></span>
+    </div>
+    <div id="out-authors" class="out-authors"></div>
+    <div id="out-list" class="out-list"></div>
+  </div>
+</div>
 <div id="toast" class="hidden"></div>
 <div id="marquee" class="hidden"></div>
 <input type="file" id="file-input" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden>

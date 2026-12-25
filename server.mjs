@@ -3,6 +3,7 @@ import {askGemini} from './lib/gemini.mjs';
 import {assistant} from './lib/assistant.mjs';
 import {normalizeSchedule, nextRunAtEvery, scheduleDue, purgeTrashDir, disableAgent, enableAgent, purgeDisabledAgents, tidyState, cleanupProjectState, addTask, finishTask} from './lib/housekeeping.mjs';
 import {executeAssistantCommand} from './lib/assistant-commands.mjs';
+import { CATEGORIES, DEFAULT_CATEGORY, normCategory, normWorktree, mergeWorktree, checkWorktreeConflict, roomWriteScope, pathWriteScope, scopeView, pushNotice, pruneNotices, unreadNotices, recentNotices, ackNotice, explainError, activeHandoffBetween, pendingHandoffs, recentHandoffs } from './lib/collab.mjs';
 const sidebarMode=process.env.STUDIO_SIDEBAR==='1';
 // agent工作室 · 本地服务（零依赖，Node 18+）
 // 职责：静态页面 + 项目目录存储 + 统一动作总线 invoke() + 机器可读 UI 清单 + SPEC-OUT 导出 + 内置演示 Agent
@@ -26,7 +27,7 @@ import { CAPABILITIES, capabilityCatalog } from './lib/capabilities.mjs';
 const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const VERSION = '1.3.0';
+const VERSION = '1.5.0';
 function computeUiHash() {
   const h = crypto.createHash('sha256');
   for (const f of ['index.html', 'styles.css', 'render-md.js', 'assistant.js', 'preview-gestures.js', 'app.js']) {
@@ -167,6 +168,14 @@ function ensureState(st) {
   if (u.cam === undefined) u.cam = null;
   if (!Array.isArray(st.roster)) st.roster = [];
   if (!Array.isArray(st.asks)) st.asks = [];
+  if (!Array.isArray(st.handoffs)) st.handoffs = [];
+  if (!Array.isArray(st.notices)) st.notices = [];
+  for (const a of st.roster) {
+    if (!a || typeof a !== 'object') continue;
+    a.category = normCategory(a.category);
+    a.worktree = normWorktree(a.worktree);
+    if (a.handoff && !a.handoff.status) a.handoff.status = 'accepted';
+  }
   if (!st.meta) st.meta = { rev: 1, template: st.rooms?.[0]?.kind || 'canvas', createdAt: nowIso(), updatedAt: nowIso() };
   if (Array.isArray(st.rooms)) {
     for (const r of st.rooms) {
@@ -280,6 +289,12 @@ function pruneAsks(st, opts = {}) {
   st.asks = st.asks.filter((q) => q.status === 'open' || keep.has(q));
   return before - st.asks.length;
 }
+function guardRoomWrite(st, actor, roomId, action) {
+  if (!actor || actor.kind !== 'agent' || !roomId) return;
+  const sc = roomWriteScope(st, actor, roomId);
+  if (!sc.allowed) fail(409, `越界：${sc.reason}（动作 ${action}，工作区 ${roomId}；如已对接请让对方 agent.handoff 或先 agent.checkScope 核对归属）`);
+}
+
 function autoAgentColor(name) {
   let h = 0;
   for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -427,6 +442,13 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
   const who = actor.kind === 'human' ? 'human' : 'agent';
   const say = (text, ref, room) => { evText = text; evRef = ref || null; evRoom = room || null; };
 
+  // v1.5.0 工作树路径保护：Agent 的写动作带 path（本次写入对应的工作树路径）且落在别人的工作树里、又没有交接授权 → 409。
+  // 人（actor human）不受限；agent.checkScope 是只读自查，不受此拦截。
+  if (actor.kind === 'agent' && action !== 'agent.checkScope' && args.path !== undefined && args.path !== null && String(args.path).trim()) {
+    const sc = pathWriteScope(st, actor, String(args.path));
+    if (!sc.allowed) fail(409, `越界：${sc.reason}（动作 ${action}，路径 ${String(args.path).trim()}；如已对接请让对方 agent.handoff 或先 agent.checkScope 核对归属）`);
+  }
+
   switch (action) {
     // ---------------- 项目 ----------------
     case 'project.update': {
@@ -480,6 +502,15 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const name = String(args.name || '').trim() || `新${KIND_LABEL[kind]}`;
       const r = newRoom(kind, name.slice(0, 40), section);
       st.rooms.push(r);
+      if (actor.kind === 'agent' && !args.shared) {
+        const ownerA = findAgent(st, actor.name);
+        if (ownerA) {
+          const wt = normWorktree(ownerA.worktree);
+          if (!wt.rooms.includes(r.id)) wt.rooms.push(r.id);
+          ownerA.worktree = wt;
+          ownerA.category = normCategory(ownerA.category);
+        }
+      }
       st.ui.activeRoom = r.id; st.ui.selection = []; st.ui.openMarkId = null; st.ui.cam = null; st.ui.seq += 1;
       say(`新建${section === 'learn' ? '学习' : '工作'}区${KIND_LABEL[kind]}「${r.name}」`, r.id, r);
       result = { room: r, location: makeLocation(ctx.id, r.id) };
@@ -488,7 +519,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'room.rename': {
       const r = roomById(st, args.roomId || st.ui.activeRoom);
       if (!r) fail(404, '找不到工作区');
-      const old = r.name;
+
+      guardRoomWrite(st, actor, r.id, 'room.rename');      const old = r.name;
       if (args.name !== undefined) {
         const n = String(args.name || '').trim(); if (!n) fail(400, '工作区名不能为空');
         r.name = n.slice(0, 40);
@@ -501,7 +533,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'room.delete': {
       const r = roomById(st, args.roomId);
       if (!r) fail(404, '找不到工作区');
-      if (st.rooms.length <= 1) fail(400, '至少保留一个工作区');
+
+      guardRoomWrite(st, actor, r.id, 'room.delete');      if (st.rooms.length <= 1) fail(400, '至少保留一个工作区');
       st.rooms = st.rooms.filter((x) => x.id !== r.id);
       if (st.ui.activeRoom === r.id) { st.ui.activeRoom = st.rooms[0].id; st.ui.cam = null; st.ui.selection = []; st.ui.openMarkId = null; st.ui.seq += 1; }
       say(`删除工作区「${r.name}」`, r.id, st.rooms[0]);
@@ -563,7 +596,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     // ---------------- 画布 ----------------
     case 'item.add': {
       const r = pickRoom(ctx, args, 'canvas');
-      const kind = ['image', 'preview', 'svg'].includes(args.kind) ? args.kind : 'note';
+
+      guardRoomWrite(st, actor, r.id, 'item.add');      const kind = ['image', 'preview', 'svg'].includes(args.kind) ? args.kind : 'note';
       const defW = kind === 'preview' ? 420 : kind === 'svg' ? 520 : kind === 'image' ? 240 : 280;
       const w = clamp(num(args.w, defW), 120, 1600);
       let h;
@@ -582,7 +616,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       }
       const id = shortId('it');
       const it = {
-        id, kind, x, y, w, review: 'pending', deleted: false, createdAt: nowIso(),
+        id, kind, x, y, w, deleted: false, createdAt: nowIso(),
         ai: !!args.ai, by: who, author: args.author || (who === 'agent' ? actor.name : studio.owner),
       };
       if (h) it.h = h;
@@ -650,7 +684,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const hit = findCanvasItem(st, args.id);
       if (!hit) fail(404, '找不到卡片：' + args.id);
       const { room: r, item: it } = hit;
-      if (it.deleted) fail(400, '卡片已删除，先 item.restore');
+
+      guardRoomWrite(st, actor, r.id, 'item.update');      if (it.deleted) fail(400, '卡片已删除，先 item.restore');
       if(args.expectedText!==undefined&&it.text!==args.expectedText)fail(409,'便签已变化，请重新核对');
       for (const k of ['title', 'caption', 'color', 'role']) if (args[k] !== undefined) it[k] = String(args[k]);
       if (args.text !== undefined) it.text = normText(args.text);
@@ -684,7 +719,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'item.delete': {
       const hit = findCanvasItem(st, args.id);
       if (!hit) fail(404, '找不到卡片：' + args.id);
-      hit.item.deleted = true; hit.item.deletedAt = nowIso();
+
+      guardRoomWrite(st, actor, hit.room.id, 'item.delete');      hit.item.deleted = true; hit.item.deletedAt = nowIso();
       say(`删除卡片「${itemName(hit.item).slice(0, 30)}」（回收站可恢复）`, hit.item.id, hit.room);
       result = { item: hit.item };
       break;
@@ -692,7 +728,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'item.restore': {
       const hit = findCanvasItem(st, args.id);
       if (!hit) fail(404, '找不到卡片：' + args.id);
-      hit.item.deleted = false; delete hit.item.deletedAt;
+
+      guardRoomWrite(st, actor, hit.room.id, 'item.restore');      hit.item.deleted = false; delete hit.item.deletedAt;
       say(`恢复卡片「${itemName(hit.item).slice(0, 30)}」`, hit.item.id, hit.room);
       result = { item: hit.item };
       break;
@@ -700,15 +737,18 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'item.review': {
       const hit = findCanvasItem(st, args.id);
       if (!hit) fail(404, '找不到卡片：' + args.id);
-      const v = String(args.verdict || '');
-      if (!['kept', 'rejected', 'pending'].includes(v)) fail(400, 'verdict 只能是 kept / rejected / pending');
-      hit.item.review = v;
-      say(`评审「${itemName(hit.item).slice(0, 24)}」：${v === 'kept' ? '保留' : v === 'rejected' ? '不行' : '待定'}`, hit.item.id, hit.room);
+      const raw = String(args.verdict || '');
+      const v = raw === 'pending' ? '' : raw;
+      if (!['kept', 'rejected', ''].includes(v)) fail(400, 'verdict 只能是 kept / rejected（留空=撤销标记）');
+      if (v) { hit.item.review = v; hit.item.reviewBy = who === 'human' ? studio.owner : actor.name; hit.item.reviewAt = nowIso(); }
+      else { delete hit.item.review; delete hit.item.reviewBy; delete hit.item.reviewAt; }
+      say(`评审「${itemName(hit.item).slice(0, 24)}」：${v === 'kept' ? '保留' : v === 'rejected' ? '不行' : '已撤销标记'}`, hit.item.id, hit.room);
       result = { item: hit.item };
       break;
     }
     case 'edge.add': {
       const r = pickRoom(ctx, args, 'canvas');
+      guardRoomWrite(st, actor, r.id, 'edge.add');
       const a = r.items.find((i) => i.id === args.from && !i.deleted), b = r.items.find((i) => i.id === args.to && !i.deleted);
       if (!a || !b) fail(404, '连线的两端必须都是本画布上未删除的卡片');
       if (a.id === b.id) fail(400, '不能连自己');
@@ -724,14 +764,17 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'edge.delete': {
       let found = null;
-      for (const r of st.rooms) { if (r.kind !== 'canvas') continue; const i = r.edges.findIndex((e) => e.id === args.id); if (i >= 0) { found = { r, e: r.edges[i] }; r.edges.splice(i, 1); break; } }
+      for (const r of st.rooms) { if (r.kind !== 'canvas') continue; const i = r.edges.findIndex((e) => e.id === args.id); if (i >= 0) { found = { r, i, e: r.edges[i] }; break; } }
       if (!found) fail(404, '找不到连线：' + args.id);
+      guardRoomWrite(st, actor, found.r.id, 'edge.delete');
+      found.r.edges.splice(found.i, 1);
       say('删除一条连线', args.id, found.r);
       result = { removed: args.id };
       break;
     }
     case 'zone.add': {
       const r = pickRoom(ctx, args, 'canvas');
+      guardRoomWrite(st, actor, r.id, 'zone.add');
       const name = String(args.name || '').trim();
       if (!name) fail(400, '分区名称不能为空');
       if (!Array.isArray(r.zones)) r.zones = [];
@@ -767,6 +810,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'zone.delete': {
       const r = pickRoom(ctx, args, 'canvas');
+      guardRoomWrite(st, actor, r.id, 'zone.delete');
       if (!Array.isArray(r.zones)) r.zones = [];
       const idx = r.zones.findIndex((z) => z.id === args.zoneId);
       if (idx < 0) fail(404, '找不到分区：' + args.zoneId);
@@ -791,6 +835,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'mark.create': {
       const r = pickRoom(ctx, args, 'canvas');
+      guardRoomWrite(st, actor, r.id, 'mark.create');
       const text = String(args.text || '').trim();
       if (!text) fail(400, '批注内容不能为空');
       const mk = {
@@ -814,6 +859,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'mark.reply': {
       const hit = findMark(st, args.markId);
       if (!hit) fail(404, '找不到批注：' + args.markId);
+      guardRoomWrite(st, actor, hit.room.id, 'mark.reply');
       const text = String(args.text || '').trim();
       if (!text) fail(400, '回复内容不能为空');
       const rep = { author: who, authorName: args.authorName || (who === 'human' ? studio.owner : actor.name), text, at: nowIso() };
@@ -825,6 +871,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'mark.resolve': {
       const hit = findMark(st, args.markId);
       if (!hit) fail(404, '找不到批注：' + args.markId);
+      guardRoomWrite(st, actor, hit.room.id, 'mark.resolve');
       hit.mark.status = 'old'; hit.mark.closedAt = nowIso();
       say(`关单：批注「${hit.mark.text.slice(0, 40)}」已处理`, hit.mark.id, hit.room);
       result = { mark: hit.mark };
@@ -833,6 +880,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'mark.reopen': {
       const hit = findMark(st, args.markId);
       if (!hit) fail(404, '找不到批注：' + args.markId);
+      guardRoomWrite(st, actor, hit.room.id, 'mark.reopen');
       hit.mark.status = 'open'; hit.mark.closedAt = null;
       say(`重开批注：「${hit.mark.text.slice(0, 40)}」`, hit.mark.id, hit.room);
       result = { mark: hit.mark };
@@ -843,7 +891,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         try{verifyDockArrangement(st,args)}catch(e){fail(409,e.message)}
       }
       const r = pickRoom(ctx, args, 'canvas');
-      const live = r.items.filter((i) => !i.deleted);
+
+      guardRoomWrite(st, actor, r.id, 'canvas.arrange');      const live = r.items.filter((i) => !i.deleted);
       if (!live.length) fail(400, '画布上没有卡片可排');
       const liveMap = new Map(live.map((it) => [it.id, it]));
       const totalHOf = (it) => {
@@ -1002,10 +1051,11 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     // ---------------- 文档台 ----------------
     case 'doc.create': {
       const r = pickRoom(ctx, args, 'desk');
-      const title = String(args.title || '').trim(); if (!title) fail(400, '文档标题不能为空');
+
+      guardRoomWrite(st, actor, r.id, 'doc.create');      const title = String(args.title || '').trim(); if (!title) fail(400, '文档标题不能为空');
       const t = nowIso();
       const blocks = normText(args.text || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean).map((text) => ({ id: shortId('bk'), text }));
-      const doc = { id: shortId('dc'), title: title.slice(0, 80), status: 'draft', createdAt: t, updatedAt: t, blocks };
+      const doc = { id: shortId('dc'), title: title.slice(0, 80), status: 'draft', createdAt: t, updatedAt: t, blocks, by: who, author: args.author || (who === 'agent' ? actor.name : studio.owner) };
       r.docs.push(doc); r.activeDocId = doc.id;
       say(`新建文档《${doc.title}》`, doc.id, r);
       result = { doc, location: makeLocation(ctx.id, r.id) };
@@ -1013,7 +1063,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'doc.rename': {
       const r = pickRoom(ctx, args, 'desk');
-      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
+
+      guardRoomWrite(st, actor, r.id, 'doc.rename');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
       if (!doc) fail(404, '找不到文档');
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，请先解锁（doc.setStatus）`);
       const title = String(args.title || '').trim(); if (!title) fail(400, '文档标题不能为空');
@@ -1024,7 +1075,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'doc.delete': {
       const r = pickRoom(ctx, args, 'desk');
-      const doc = r.docs.find((d) => d.id === args.docId); if (!doc) fail(404, '找不到文档');
+
+      guardRoomWrite(st, actor, r.id, 'doc.delete');      const doc = r.docs.find((d) => d.id === args.docId); if (!doc) fail(404, '找不到文档');
       r.docs = r.docs.filter((d) => d.id !== doc.id);
       if (r.activeDocId === doc.id) r.activeDocId = r.docs[0]?.id || null;
       say(`删除文档《${doc.title}》`, doc.id, r);
@@ -1041,7 +1093,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'doc.append': {
       const r = pickRoom(ctx, args, 'desk');
-      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
+
+      guardRoomWrite(st, actor, r.id, 'doc.append');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
       if (!doc) fail(404, '找不到文档');
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能追加；先让人解锁（doc.setStatus=draft）`);
       const parts = normText(args.text || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
@@ -1055,7 +1108,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'doc.block.update': {
       const r = pickRoom(ctx, args, 'desk');
-      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
+
+      guardRoomWrite(st, actor, r.id, 'doc.block.update');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
       if (!doc) fail(404, '找不到文档');
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能改写`);
       const bk = doc.blocks.find((b) => b.id === args.blockId); if (!bk) fail(404, '找不到段落：' + args.blockId);
@@ -1067,7 +1121,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'doc.block.delete': {
       const r = pickRoom(ctx, args, 'desk');
-      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
+
+      guardRoomWrite(st, actor, r.id, 'doc.block.delete');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
       if (!doc) fail(404, '找不到文档');
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能删段`);
       const i = doc.blocks.findIndex((b) => b.id === args.blockId); if (i < 0) fail(404, '找不到段落：' + args.blockId);
@@ -1078,7 +1133,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'doc.setStatus': {
       const r = pickRoom(ctx, args, 'desk');
-      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
+
+      guardRoomWrite(st, actor, r.id, 'doc.setStatus');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
       if (!doc) fail(404, '找不到文档');
       const s = String(args.status || '');
       if (!['draft', 'final', 'locked'].includes(s)) fail(400, 'status 只能是 draft / final / locked');
@@ -1090,7 +1146,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     // ---------------- 流程台 ----------------
     case 'flow.add': {
       const r = pickRoom(ctx, args, 'flow');
-      const name = String(args.name || '').trim(); if (!name) fail(400, '阶段名不能为空');
+
+      guardRoomWrite(st, actor, r.id, 'flow.add');      const name = String(args.name || '').trim(); if (!name) fail(400, '阶段名不能为空');
       const stg = stageOf(name.slice(0, 40), args.note || '');
       r.flow.stages.push(stg);
       say(`流程加阶段：「${stg.name}」`, stg.id, r);
@@ -1099,7 +1156,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.update': {
       const r = pickRoom(ctx, args, 'flow');
-      const stg = r.flow.stages.find((s) => s.id === args.stageId); if (!stg) fail(404, '找不到阶段');
+
+      guardRoomWrite(st, actor, r.id, 'flow.update');      const stg = r.flow.stages.find((s) => s.id === args.stageId); if (!stg) fail(404, '找不到阶段');
       if (args.name !== undefined) { const n = String(args.name).trim(); if (!n) fail(400, '阶段名不能为空'); stg.name = n.slice(0, 40); }
       if (args.note !== undefined) stg.note = String(args.note).slice(0, 300);
       say(`改阶段「${stg.name}」`, stg.id, r);
@@ -1108,7 +1166,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.start': {
       const r = pickRoom(ctx, args, 'flow');
-      const fl = r.flow;
+
+      guardRoomWrite(st, actor, r.id, 'flow.start');      const fl = r.flow;
       let stg = args.stageId ? fl.stages.find((s) => s.id === args.stageId) : fl.stages.find((s) => s.status === 'pending');
       if (!stg) fail(400, fl.stages.length ? '没有待开始的阶段（全部已完成，可 flow.reset）' : '流程里还没有阶段，先 flow.add');
       if (stg.status === 'done') fail(400, '该阶段已完成');
@@ -1121,7 +1180,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.pause': {
       const r = pickRoom(ctx, args, 'flow');
-      const fl = r.flow; const stg = fl.stages.find((s) => s.status === 'running');
+
+      guardRoomWrite(st, actor, r.id, 'flow.pause');      const fl = r.flow; const stg = fl.stages.find((s) => s.status === 'running');
       if (!stg) fail(400, '没有正在进行的阶段');
       stg.status = 'paused'; fl.status = 'paused';
       say(`暂停流程（${stg.name} ${stg.progress}%）`, stg.id, r);
@@ -1130,7 +1190,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.resume': {
       const r = pickRoom(ctx, args, 'flow');
-      const fl = r.flow; const stg = fl.stages.find((s) => s.status === 'paused');
+
+      guardRoomWrite(st, actor, r.id, 'flow.resume');      const fl = r.flow; const stg = fl.stages.find((s) => s.status === 'paused');
       if (!stg) fail(400, '没有已暂停的阶段');
       stg.status = 'running'; fl.status = 'running';
       say(`继续流程：${stg.name}`, stg.id, r);
@@ -1139,7 +1200,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.reset': {
       const r = pickRoom(ctx, args, 'flow');
-      const fl = r.flow;
+
+      guardRoomWrite(st, actor, r.id, 'flow.reset');      const fl = r.flow;
       for (const s of fl.stages) { s.status = 'pending'; s.progress = 0; }
       fl.status = 'idle';
       say('重置流程（全部阶段回到待开始）', null, r);
@@ -1148,7 +1210,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.check': {
       const r = pickRoom(ctx, args, 'flow');
-      const fl = r.flow;
+
+      guardRoomWrite(st, actor, r.id, 'flow.check');      const fl = r.flow;
       const stg = args.stageId
         ? fl.stages.find((s) => s.id === args.stageId)
         : (fl.stages.find((s) => s.status === 'running') || fl.stages.find((s) => s.status === 'pending') || fl.stages[0]);
@@ -1174,7 +1237,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.setProgress': {
       const r = pickRoom(ctx, args, 'flow');
-      const fl = r.flow;
+
+      guardRoomWrite(st, actor, r.id, 'flow.setProgress');      const fl = r.flow;
       const stg = args.stageId ? fl.stages.find((s) => s.id === args.stageId) : (fl.stages.find((s) => s.status === 'running') || fl.stages.find((s) => s.status === 'paused'));
       if (!stg) fail(400, '没有正在进行的阶段；传 stageId 或先 flow.start');
       const p = clamp(Math.round(num(args.percent, NaN)), 0, 100);
@@ -1196,7 +1260,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'flow.advance': {
       const r = pickRoom(ctx, args, 'flow');
-      const fl = r.flow;
+
+      guardRoomWrite(st, actor, r.id, 'flow.advance');      const fl = r.flow;
       const stg = args.stageId ? fl.stages.find((s) => s.id === args.stageId) : (fl.stages.find((s) => s.status === 'running' || s.status === 'paused') || fl.stages.find((s) => s.status === 'pending'));
       if (!stg) fail(400, '没有可推进的阶段');
       stg.status = 'done'; stg.progress = 100;
@@ -1209,21 +1274,33 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     // ---------------- 工位 ----------------
     case 'agent.update': {
-      let a = args.id ? st.roster.find((x) => x.id === args.id) : (args.name ? st.roster.find((x) => x.name === args.name) : null);
-      if (!a && args.add) {
-        a = { id: shortId('a'), name: String(args.name || '工位').slice(0, 20), role: String(args.role || '') , glyph: String(args.glyph || (args.name || '工').slice(0, 1)), color: String(args.color || '#7C5CFC'), status: 'idle', doing: '', roomId: null, itemId: null, progress: 0 };
+      // 定位顺序：id → name → Agent 自己的工位（actor.name）；都找不到且没传 add:true → 404，绝不默默改到别人的工位上
+      let a = args.id ? st.roster.find((x) => x.id === args.id)
+        : (args.name ? st.roster.find((x) => x.name === args.name) : (actor.kind === 'agent' ? st.roster.find((x) => x.name === actor.name) || null : null));
+      const isNew = !a && !!args.add;
+      const catNext = args.category !== undefined ? normCategory(args.category) : (a ? normCategory(a.category) : DEFAULT_CATEGORY);
+      const hasWt = args.worktree !== undefined || args.worktreePaths !== undefined || args.worktreeRooms !== undefined;
+      const wtNext = hasWt ? mergeWorktree(a ? a.worktree : null, args) : normWorktree(a ? a.worktree : null);
+      const badRoom = wtNext.rooms.find((rid) => !st.rooms.some((r) => r.id === rid));
+      if (badRoom) fail(400, `工作树里的工作区不存在：${badRoom}（先读 studio_state 拿 roomId）`);
+      const conf = checkWorktreeConflict(st.roster, a ? a.id : '__new__', wtNext);
+      if (conf) fail(409, `工作树冲突：${conf.message}；请先和「${conf.owner.name}」协调（agent.ask / agent.handoff），不要占用别人的工作区`);
+      if (isNew) {
+        if (!String(args.name || '').trim()) fail(400, '新建工位需要 name');
+        a = { id: shortId('a'), name: String(args.name).slice(0, 20), role: String(args.role || ''), glyph: String(args.glyph || String(args.name).slice(0, 1)), color: String(args.color || '#7C5CFC'), status: 'idle', doing: '', roomId: null, itemId: null, progress: 0, category: catNext, worktree: wtNext };
         st.roster.push(a);
       }
-      if (!a) a = st.roster[0];
-      if (!a) fail(404, '没有工位；传 add:true + name 新建一个');
+      if (!a) fail(404, `找不到工位：${args.id || args.name || (actor.kind === 'agent' ? actor.name : '（未指定）')}；新建请传 add:true + name`);
       if (args.name !== undefined && args.add === undefined && args.id) a.name = String(args.name).slice(0, 20);
       for (const k of ['role', 'glyph', 'color', 'doing']) if (args[k] !== undefined) a[k] = String(args[k]).slice(0, 120);
+      a.category = catNext;
+      a.worktree = wtNext;
       if (args.status !== undefined) { if (!['working', 'idle', 'disabled'].includes(args.status)) fail(400, 'status 只能是 working / idle / disabled'); a.status = args.status; if (args.status !== 'disabled') { delete a.disabledAt; delete a.disabledReason; } }
       if (args.roomId !== undefined) a.roomId = args.roomId || null;
       if (args.itemId !== undefined) a.itemId = args.itemId || null;
       if (args.progress !== undefined) a.progress = clamp(Math.round(num(args.progress, 0)), 0, 100);
       a.lastAt = nowIso();
-      say(`工位「${a.name}」${a.status === 'working' ? '开工' : a.status === 'disabled' ? '已停用' : '待命'}${a.doing ? '：' + a.doing : ''}`, a.id, null);
+      say(`工位「${a.name}」${a.category} · ${a.status === 'working' ? '开工' : a.status === 'disabled' ? '已停用' : '待命'}${a.doing ? '：' + a.doing : ''}`, a.id, null);
       result = { agent: a };
       break;
     }
@@ -1250,17 +1327,74 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const to = findAgent(st, args.to);
       if (!to) fail(404, '找不到接手 Agent：' + (args.to || '（未指定）'));
       if (to.id === from.id) fail(400, '不能把工位交接给自己');
+      if (from.status === 'disabled') fail(400, `「${from.name}」已停用，不能发起交接；先 agent.enable`);
+      if (to.status === 'disabled') fail(400, `「${to.name}」已停用，不能接手工作；先 agent.enable`);
       const note = String(args.note || '').slice(0, 300);
       const at = nowIso();
-      from.handoff = { to: to.id, toName: to.name, note, fromDoing: from.doing || '', at };
+      if (!Array.isArray(st.handoffs)) st.handoffs = [];
+      const prev = {
+        from: { status: from.status, doing: from.doing || '', roomId: from.roomId || null, itemId: from.itemId || null, progress: from.progress || 0 },
+        to: { status: to.status, doing: to.doing || '', roomId: to.roomId || null, itemId: to.itemId || null, progress: to.progress || 0 },
+      };
+      for (const h of st.handoffs) if (h.status === 'pending' && h.fromId === from.id && h.toId === to.id) h.status = 'replaced';
+      const rec = { id: shortId('hf'), fromId: from.id, fromName: from.name, toId: to.id, toName: to.name, note, status: 'pending', at, createdAt: at, acceptedAt: null, acceptedBy: null, prev };
+      st.handoffs.push(rec);
+      while (st.handoffs.length > 60) st.handoffs.shift();
+      from.handoff = { id: rec.id, handoffId: rec.id, to: to.id, toName: to.name, note, status: 'pending', fromDoing: prev.from.doing, at };
       from.status = 'idle';
-      from.doing = `已交接给「${to.name}」${note ? '：' + note : ''}`.slice(0, 120);
+      from.doing = `已对接给「${to.name}」${note ? '：' + note : ''}`.slice(0, 120);
       from.lastAt = at;
-      to.doing = `接手自「${from.name}」${note ? '：' + note : (from.doing ? '：' + from.doing : '')}`.slice(0, 120);
+      // 对接即时生效：接手方立刻拿到 doing / 守卡 / 空间，不用等确认
+      to.doing = `接手自「${from.name}」${note ? '：' + note : (prev.from.doing ? '：' + prev.from.doing : '')}`.slice(0, 120);
       to.status = 'working';
+      if (prev.from.roomId) to.roomId = prev.from.roomId;
+      if (prev.from.itemId) to.itemId = prev.from.itemId;
       to.lastAt = at;
-      say(`交接：${from.name} → ${to.name}${note ? '：' + note : ''}`, to.id);
-      result = { from, to };
+      pushNotice(st, {
+        to: to.name, from: '工作室', kind: 'handoff', action: 'agent.handoff', code: 0, ref: rec.id,
+        text: `「${from.name}」把工作对接给你（已即时生效，待你确认）：${note || prev.from.doing || '未写备注'}`,
+        explain: `对接单 ${rec.id} 当前「待确认」；接手内容已即时生效。`,
+        hint: `确认接手：agent.handoffAck {id:"${rec.id}", accept:true}；退回：agent.handoffAck {id:"${rec.id}", accept:false}（双方状态还原到交接前）。`,
+      });
+      say(`即时对接：${from.name} → ${to.name}（待${to.name}确认）${note ? '：' + note : ''}`, to.id);
+      result = { from, to, handoff: rec };
+      break;
+    }
+    case 'agent.handoffAck': {
+      const hid = String(args.id || args.handoffId || '');
+      const h = (st.handoffs || []).find((x) => x.id === hid);
+      if (!h) fail(404, '找不到对接单：' + (hid || '（未指定）'));
+      if (h.status !== 'pending') fail(400, `这条对接单已处理过（${h.status === 'accepted' ? '已确认' : h.status === 'returned' ? '已退回' : h.status}）`);
+      const from = (st.roster || []).find((x) => x.id === h.fromId) || (st.roster || []).find((x) => x.name === h.fromName);
+      const to = (st.roster || []).find((x) => x.id === h.toId) || (st.roster || []).find((x) => x.name === h.toName);
+      if (!from || !to) fail(404, '对接双方有一方已不在工位列表');
+      const at = nowIso();
+      const ok = args.accept !== false && !args.reject;
+      if (ok) {
+        h.status = 'accepted'; h.acceptedAt = at; h.acceptedBy = actor.name;
+        if (from.handoff && (from.handoff.id === h.id || from.handoff.handoffId === h.id)) { from.handoff.status = 'accepted'; from.handoff.acceptedAt = at; }
+        to.lastAt = at;
+        pushNotice(st, { to: from.name, from: '工作室', kind: 'handoff', action: 'agent.handoffAck', code: 0, ref: h.id,
+          text: `「${to.name}」已确认接手你的对接${h.note ? '：' + h.note : ''}`, explain: '对接单已确认完成。', hint: '后续进展看右栏，或 agent.ask 直接对接。' });
+        say(`对接确认：${h.fromName} → ${h.toName} 已接手`, h.id);
+        result = { handoff: h, from, to };
+      } else {
+        h.status = 'returned'; h.returnedAt = at; h.acceptedBy = actor.name;
+        if (h.prev && h.prev.from) {
+          if (from.status !== 'disabled') from.status = h.prev.from.status;
+          from.doing = h.prev.from.doing || ''; from.roomId = h.prev.from.roomId || null; from.itemId = h.prev.from.itemId || null; from.progress = h.prev.from.progress || 0;
+        }
+        if (h.prev && h.prev.to) {
+          if (to.status !== 'disabled') to.status = h.prev.to.status;
+          to.doing = h.prev.to.doing || ''; to.roomId = h.prev.to.roomId || null; to.itemId = h.prev.to.itemId || null; to.progress = h.prev.to.progress || 0;
+        }
+        from.handoff = { id: h.id, handoffId: h.id, to: to.id, toName: to.name, note: h.note || '', status: 'returned', fromDoing: (h.prev && h.prev.from && h.prev.from.doing) || '', at: h.at };
+        from.lastAt = at; to.lastAt = at;
+        pushNotice(st, { to: h.fromName, from: '工作室', kind: 'handoff', action: 'agent.handoffAck', code: 0, ref: h.id,
+          text: `「${h.toName}」退回了对接${h.note ? '：' + h.note : ''}，双方状态已还原`, explain: '对接未达成。', hint: '可换人重发 agent.handoff，或 agent.ask 先对齐再交接。' });
+        say(`对接退回：${h.toName} 退回 ${h.fromName} 的对接，状态已还原`, h.id);
+        result = { handoff: h, from, to };
+      }
       break;
     }
     case 'agent.leave': {
@@ -1269,6 +1403,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (!a) fail(404, '找不到工位：' + (key || '（未指定）'));
       // v1.2.0：Agent 全权限——可删自己（不传 id/name 即自己），也可删任意工位（代替人类）
       st.roster = st.roster.filter((x) => x.id !== a.id);
+      // v1.5.0：删除工位时，它名下还挂着的待确认对接单一并作废（避免右栏残留无法确认的对接单）
+      for (const h of st.handoffs || []) if (h.status === 'pending' && (h.fromId === a.id || h.toId === a.id)) { h.status = 'cancelled'; h.cancelledAt = nowIso(); }
       for (const q of st.asks || []) if (q.status === 'open' && (q.to === a.id || q.from === a.id)) { q.status = 'closed'; q.repliedAt = nowIso(); q.repliedBy = a.name + '（工位退出）'; }
       say(`工位「${a.name}」已删除（退出协作）`, a.id);
       result = { removed: a.id, name: a.name };
@@ -1280,13 +1416,16 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const fromName = from ? from.name : String(fromKey || '人').slice(0, 24);
       const text = String(args.text || '').trim();
       if (!text) fail(400, '「请你确认」要写一句请对方确认什么（text）');
-      if (!args.to) fail(400, '请指定标注对象 to（Agent id / 名字，或 * 全体）');
+      if (!args.to) fail(400, '请指定标注对象 to（Agent id / 名字，或 * 全体，或 主人/owner 请主人决断）');
+      const toRaw = String(args.to || '').trim();
+      const isOwner = ['owner', 'human', '主人', '老板', studio.owner].includes(toRaw);
       let to = null;
-      if (args.to !== '*') { to = findAgent(st, args.to); if (!to) fail(404, '找不到标注对象 Agent：' + args.to); }
+      if (!isOwner && toRaw !== '*') { to = findAgent(st, toRaw); if (!to) fail(404, '找不到标注对象 Agent：' + args.to + '（要请主人决断请写 to:"主人"）'); }
       if (!Array.isArray(st.asks)) st.asks = [];
       const ask = {
         id: shortId('ak'), from: from ? from.id : null, fromName,
-        to: to ? to.id : '*', toName: to ? to.name : '全体',
+        to: isOwner ? 'owner' : (to ? to.id : '*'),
+        toName: isOwner ? `${studio.owner || '主人'}（主人）` : (to ? to.name : '全体'),
         text: text.slice(0, 500), ref: args.ref || null, shots: normShots(ctx, args.shots !== undefined ? args.shots : args.shot), status: 'open',
         createdAt: nowIso(), reply: '', repliedBy: null, repliedAt: null,
       };
@@ -1308,6 +1447,29 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       pruneAsks(st, { keepDone: 24, auto: true });
       say(`${args.reject ? '否决' : '确认'}「请你确认」：${ask.text.slice(0, 50)}`, ask.ref || null);
       result = { ask };
+      break;
+    }
+    case 'agent.checkScope': {
+      const who = args.agent || args.name || (actor.kind === 'agent' ? actor.name : '');
+      const out = scopeView(st, st.roster, who, args);
+      if (out.error) fail(404, out.error);
+      say(`核对工作树：${out.agent}（${out.category}）`, null);
+      result = out;
+      break;
+    }
+    case 'notice.list': {
+      // 缺省：Agent 看自己的未读；人看在 studio.owner 名下（发给全体的广播也含在内）
+      const to = args.to || (actor.kind === 'agent' ? actor.name : studio.owner);
+      result = { notices: unreadNotices(st, to) };
+      break;
+    }
+    case 'notice.ack': {
+      // Agent 只能确认自己的（含全体广播）；人可传 to:'*' 一次清空全员未读，或按 id 确认任意一条
+      const toArg = actor.kind === 'agent' ? actor.name : (args.to === '*' ? '' : (args.to || studio.owner));
+      const r = ackNotice(st, { id: args.id, all: !!args.all, to: toArg });
+      if (r.error) fail(404, r.error);
+      say(`确认工作室提醒 ${r.acked} 条`, null);
+      result = r;
       break;
     }
     case 'agent.cleanup': {
@@ -1403,6 +1565,35 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
   st.meta.updatedAt = nowIso();
   saveCtx(ctx);
   return { ok: true, result, project: ctx.project, state: st };
+}
+
+// v1.5.0：动作失败时把说明/提醒落盘（按磁盘状态写，避免把改了一半的内存写进去），并给调用方带回 explain/hint
+function recordActionError(pid, action, rawArgs, actor, e) {
+  try {
+    const code = e instanceof HttpError ? e.status : 500;
+    const msg = e.message || String(e);
+    const f = pFiles(pid);
+    const st = readJson(f.stateFile, null);
+    if (!st) return null;
+    ensureState(st);
+    const info = explainError({ status: code, action, message: msg });
+    const who = actor && actor.kind === 'agent' ? actor.name : studio.owner;
+    const kind = /工作树|越界|覆盖别人|别人的工作区域|冲突/.test(msg) ? 'conflict' : 'error';
+    const n = pushNotice(st, { to: who, from: '工作室', kind, action, code, text: `${actor && actor.kind === 'agent' ? actor.name : '你'} 调 ${action} 没成功：${msg}`, explain: info.explain, hint: info.hint });
+    const proj = readJson(f.projectFile, null);
+    if (proj) { proj.updatedAt = nowIso(); writeJson(f.projectFile, proj); }
+    writeJson(f.stateFile, st);
+    cache.delete(pid);
+    return { notice: n, explain: info.explain, hint: info.hint };
+  } catch { return null; }
+}
+function invokeChecked(pid, action, rawArgs, actor) {
+  try { return invoke(pid, action, rawArgs, actor); }
+  catch (e) {
+    const info = recordActionError(pid, action, rawArgs, actor, e);
+    if (info) e.extra = { explain: info.explain, hint: info.hint, noticeId: info.notice.id };
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- 演示 Agent（可选）
@@ -1526,7 +1717,7 @@ function buildUi(ctx) {
           title: i.title, text: i.text, caption: i.caption, summary: i.summary, tags: i.tags,
           previewMode: i.previewMode, url: i.url, asset: i.asset, assetRev: i.assetRev,
           viewUrl: (i.kind === 'preview' || i.kind === 'svg' || i.kind === 'image') ? `${baseUrl()}/view/${ctx.id}/${i.id}` : undefined,
-          ai: !!i.ai, author: i.author, review: i.review || 'pending',
+          ai: !!i.ai, author: i.author, review: i.review || '',
         })),
         marks: r.marks.map((m) => ({
           id: m.id, text: m.text, status: m.status, author: m.authorName, anchor: m.anchor,
@@ -1538,7 +1729,7 @@ function buildUi(ctx) {
       };
     }
     if (r.kind === 'desk') {
-      return { ...base, active: r.id === active.id, activeDocId: r.activeDocId, docs: r.docs.map((d) => ({ id: d.id, title: d.title, status: d.status, blocks: d.blocks.length, chars: d.blocks.reduce((s, b) => s + b.text.length, 0) })) };
+      return { ...base, active: r.id === active.id, activeDocId: r.activeDocId, docs: r.docs.map((d) => ({ id: d.id, title: d.title, status: d.status, author: d.author || '', blocks: d.blocks.length, chars: d.blocks.reduce((s, b) => s + b.text.length, 0) })) };
     }
     const fl = r.flow;
     return { ...base, active: r.id === active.id, flow: { status: fl.status, stages: fl.stages.map((s) => ({ id: s.id, name: s.name, note: s.note, status: s.status, progress: s.progress })) } };
@@ -1553,10 +1744,15 @@ function buildUi(ctx) {
     templates: templateMeta().map((t) => ({ id: t.id, name: t.name, tagline: t.tagline })),
     roomKinds: ROOM_KINDS,
     capabilities: CAPABILITIES.map((c) => c.action),
+    categories: CATEGORIES,
     roster: st.roster,
+    notices: recentNotices(st, 24),
+    unreadNotices: unreadNotices(st, undefined).length,
+    handoffs: recentHandoffs(st, 8),
+    pendingHandoffs: pendingHandoffs(st).map((h) => ({ id: h.id, fromName: h.fromName, toName: h.toName, note: h.note, at: h.at })),
     asks: (st.asks || []).filter((q) => q.status === 'open'),
     tasks: (st.tasks || []).filter((t) => t.status === 'open'),
-    htm_rule: '读本清单知道现在屏幕上有什么；读 GET /api/capabilities 知道每个动作的参数；调 POST /api/projects/<id>/agent {action,args} 执行。不需要看截图。成果报告用 agent.report；工位交接 agent.handoff；退出 agent.leave；互相标注「请你确认」agent.ask / agent.confirm；派任务 agent.task / agent.taskDone；整理 studio.tidy；一键清理 studio.cleanup；定时清理 studio.schedule；停用工位 agent.disable，一键清除用 agent.purgeDisabled。',
+    htm_rule: '读本清单知道现在屏幕上有什么；读 GET /api/capabilities 知道每个动作的参数；调 POST /api/projects/<id>/agent {action,args} 执行。不需要看截图。成果报告用 agent.report；工位交接 agent.handoff；退出 agent.leave；互相标注「请你确认」agent.ask / agent.confirm（要主人决断用 to:"主人"→界面红点+提示音）；派任务 agent.task / agent.taskDone；整理 studio.tidy；一键清理 studio.cleanup；定时清理 studio.schedule；停用工位 agent.disable，一键清除用 agent.purgeDisabled。产出不用等确认（review 仅可选 kept/rejected）；截图有就附 shots，没有不强求。先 agent.update 设 category（分类）与 worktree {paths,rooms}（工作树）；只在别人的工作树外制作——对别人工作区做写动作、或写动作带 path 落在别人工作树里，都会 409「越界」并记工作室提醒（人不受限）；agent.checkScope 自查归属（可带 path / roomId）；agent.handoff 即时对接（待对方 agent.handoffAck 确认/退回）；报错响应带 explain/hint，读 studio_state 的 notices 或 notice.list 查看工作室说明并 notice.ack 确认。',
   };
 }
 
@@ -1730,7 +1926,6 @@ function buildSpecOut(ctx) {
   for (const r of st.rooms) {
     if (r.kind === 'canvas') {
       for (const m of r.marks.filter((x) => x.status === 'open')) open.push(`- 批注未处理：${m.text}（${r.name}）`);
-      for (const it of liveOf(r).filter((i) => (i.review || 'pending') === 'pending' && (i.by === 'agent' || i.ai))) open.push(`- 待评审：${itemName(it)}（${r.name}）`);
     }
   }
   const running = [];
@@ -1759,7 +1954,7 @@ function buildFeedback(ctx) {
     previewMode: it.previewMode || null, url: it.url || null, asset: it.asset || null,
     viewUrl: (it.kind === 'preview' || it.kind === 'svg' || it.kind === 'image') ? `${baseUrl()}/view/${ctx.id}/${it.id}` : null,
     filePath: it.assetFile ? path.join(pFiles(ctx.id).assetsDir, it.assetFile) : null,
-    review: it.review || 'pending',
+    review: it.review || '',
   });
   for (const r of st.rooms) {
     if (r.kind !== 'canvas') continue;
@@ -1815,6 +2010,16 @@ function buildBrief(ctx) {
   L.push(`- **项目 ID**：\`${ctx.id}\` · 模板：\`${p.template}\` · rev ${st.meta.rev}`);
   if (p.description) L.push(`- **项目目标**：${p.description}`);
   L.push(`- **直达地址**：${baseUrl()}/#p=${ctx.id}`);
+  L.push('');
+  L.push('## 分工与工作树（谁管哪块，别越界）');
+  L.push('');
+  if (!st.roster.length) L.push('_（暂无工位；Agent 用 agent.update add:true 登记，带 category 与 worktree）_');
+  for (const a of st.roster) {
+    const wt = normWorktree(a.worktree);
+    const rooms = wt.rooms.map((id) => { const r = st.rooms.find((x) => x.id === id); return `${r ? r.name : '?'}(${id})`; }).join('、') || '—';
+    L.push(`- **${a.name}** · 分类「${normCategory(a.category)}」· ${a.role || '协作 Agent'} · ${a.status === 'working' ? '开工中' : a.status === 'disabled' ? '已停用' : '待命'}｜工作树路径：${wt.paths.length ? wt.paths.join('、') : '—'}｜工作区：${rooms}`);
+  }
+  L.push('- 规则：只在自己的工作树（paths 路径 + rooms 工作区）里制作；别人的区域先 `agent.ask` 协调或等对方 `agent.handoff`（即时生效·待确认）；`agent.checkScope {path?, roomId?}` 自查归属；触发 409/错误时看响应 `explain`/`hint` 与 `GET /ui` 的 `notices`。');
   L.push('');
   const emitSection = (title, rooms) => {
     L.push(`## ${title}`);
@@ -1878,7 +2083,7 @@ function renderViewHtml(ctx, room, it) {
   const backHref = `/#p=${encodeURIComponent(ctx.id)}&r=${encodeURIComponent(room.id)}&i=${encodeURIComponent(it.id)}`;
   const isPreview = it.kind === 'preview';
   const rawSrc = isPreview ? (it.previewMode === 'url' ? it.url : it.asset) : it.asset;
-  const rev = it.review || 'pending';
+  const rev = it.review || '';
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -2256,12 +2461,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (sub === 'action' && req.method === 'POST') {
         const b = await readBody(req);
-        const r = invoke(pid, b.action, b.args || {}, { kind: 'human', name: studio.owner });
+        const r = invokeChecked(pid, b.action, b.args || {}, { kind: 'human', name: studio.owner });
         return sendJson(res, 200, r);
       }
       if (sub === 'agent' && req.method === 'POST') {
         const b = await readBody(req);
-        const r = invoke(pid, b.action, b.args || {}, { kind: 'agent', name: b.author || (b.args && b.args.author) || 'Agent' });
+        const r = invokeChecked(pid, b.action, b.args || {}, { kind: 'agent', name: b.author || (b.args && b.args.author) || 'Agent' });
         return sendJson(res, 200, r);
       }
       if (sub === 'assistant' && req.method === 'POST') {
@@ -2319,7 +2524,7 @@ const server = http.createServer(async (req, res) => {
     const code = e instanceof HttpError ? e.status : 500;
     lastErrMsg = e.message || String(e);
     if (code === 500) console.error('[server]', e);
-    return sendJson(res, code, { ok: false, error: lastErrMsg });
+    return sendJson(res, code, { ok: false, error: lastErrMsg, ...(e && e.extra ? e.extra : {}) });
   }
 });
 

@@ -6,7 +6,7 @@
 
 **An infinite canvas & MCP workspace shared by humans and AI agents — zero screenshots, zero dependencies, local-first.**
 
-[![Release](https://img.shields.io/badge/Release-v1.3.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/Release-v1.5.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.5.0)
 [![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-second-quick-start)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-verified-capabilities--boundaries)
 [![MCP](https://img.shields.io/badge/MCP-13_Tools-2F6FEB?style=flat-square)](#-install-agent-skill--mcp)
@@ -32,6 +32,7 @@ Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` sto
 | **Compare live UI prototypes side by side** | Create a `review` or `studio` project | Agents place sandboxed HTML previews on the canvas; you mark `✓ Keep` / `✕ Reject` and pin notes |
 | **Graph architecture & hand off across agents** | Add cards → `edge.add` → `canvas.arrange` | Server lays out DAG layers with labeled arrows, wraps zones, and compiles `studio_brief` |
 | **Learn while building (docs, math, mindmaps)** | Open the blue **Learn** section or `study` template | Offline Markdown, tables, copyable code, LaTeX math, and zoomable SVG mindmaps |
+| **Collaboration order (v1.5.0)** | `agent.update` category + `worktree {paths, rooms}` | Each agent declares its own paths/rooms; writing into another agent's worktree returns `409` with `explain`/`hint` and logs a studio notice; `agent.checkScope` self-checks ownership; `agent.handoff` takes effect instantly (pending confirm via `agent.handoffAck`); failed actions leave notices (`notice.list` / `notice.ack`) |
 | **Track agent progress without fake percentages** | Switch to the **Flow** checklist | Agents tick stages with `flow.check` (`✓ Done`); progress bar reflects `done / total` |
 
 ---

@@ -6,7 +6,7 @@
 
 **让人和 Agent 共用一块自由画布：零截图、零构建、直连操控。**
 
-[![Release](https://img.shields.io/badge/Release-v1.3.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/Release-v1.5.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.5.0)
 [![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-秒启动)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-可验证能力与边界)
 [![MCP](https://img.shields.io/badge/MCP-13_Tools-2F6FEB?style=flat-square)](#-安装-agent-skill-与-mcp)
@@ -85,9 +85,11 @@
 | 能力项 | 实测规格 | 说明 |
 |---|---|---|
 | **运行时依赖** | `0` 个 npm 第三方包 | 纯 Node.js 18+ 原生 HTTP + 原生浏览器 JS/CSS（含离线公式与 Markdown 渲染器） |
-| **统一动作总线** | `44` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单、画布背景图/动图（`project.background`） |
+| **统一动作总线** | `64` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单、画布背景图/动图（`project.background`） |
 | **MCP 与 CLI** | `13` 个 MCP 工具 · `19` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`/`studio_board`，CLI 自带 `doctor` 与 `metrics`、`board`（一键白板截图+标注清单）、`bg`（画布背景） |
 | **权限与隔离** | **Agent 全权限（v1.2.0）** + `423` 锁文档硬门禁 + CSP 沙箱 | 原先「仅人」的动作对 Agent 全面开放（`mark.resolve`/`mark.reopen`、`doc.setStatus`、`room.delete`、`review.*`、`flow.start/pause/resume/reset`、`item.delete` 直接软删）；Agent 可删自己（`agent.leave` 不传 id）、可新增（`agent.update add:true`）、可代替人类操作（事件按 `actor=agent` 记账）；锁定的文档写入仍 `423`；`preview` 走 `sandbox allow-scripts` |
+| **工位与产出归属（v1.4.1）** | 顶栏头像即名字+正在做啥 · 右侧工位卡显示进度/所在卡/产出数 · 产出总览面板（按作者分组、类型/标记/搜索筛选、定位） | 每张卡与文档都带作者署名（`author`），保留/不行可选标记并记录 `reviewBy`；**成果不需要待确认**（无 pending），截图有就附、没有不强求；**只有 `agent.ask {to:"主人"}` 请主人决断时才亮红点+提示音**（标题 ●、侧栏「待决断」计数、协作栏高亮卡），普通标注/任务不打扰；侧栏「空间」分段筛选 + 项目脉搏（产出/待决断/批注/开工） |
+| **协作秩序（v1.5.0）** | 分类（统筹/前端/后端/策划/美术/测试/通用）+ 工作树 `worktree {paths, rooms}` + 越界 `409` | Agent 用 `agent.update` 声明自己负责的路径与工作区（自建区自动归入工作树）；写到别人的工作树 → `409` 带 `explain`/`hint` 并记一条工作室提醒；`agent.checkScope` 自查归属（自己/无主可写，别人/交接授权内可写）；对接 `agent.handoff` **即时生效、待确认**（`agent.handoffAck accept:true/false` 确认或退回还原）；任何失败动作都落「工作室提醒」（`studio_state.notices` / `notice.list` / `notice.ack`），协作栏显示提醒与对接单 |
 | **运行遥测与 CI** | `/api/metrics` + GitHub Actions | 内存实时统计 p50/p95 延迟与人机动作比，4xx/慢请求落盘；PR 自动跑 `lint` + `verify:ci` |
 | **内置大模型权重** | ❌ 不内置 | 作为工作空间与协议底座，接入你现有的 Antigravity / Claude Code / Codex / Cursor 等 Agent |
 | **云端同步 / 多人协同** | ❌ 不支持 | 单人 + 多 Agent 本机优先，所有数据落盘在 `studio-data/projects/<id>/` |
