@@ -23,7 +23,7 @@
 
 ---
 
-它不是另一个聊天窗口。`agent-studio` 把每个项目存成本地明文目录，让**人的浏览器点击和 Agent 的 MCP / CLI 调用走同一条 `invoke()` 总线**——人直接在画布上比较、勾选、贴批注，Agent 读 `studio_ui` 和 `studio_feedback` 就能精准干活，不用截图也不靠复制粘贴传话。
+它不是另一个聊天窗口。`agent-studio` 把每个项目存成本地明文目录，让**人的浏览器点击和 Agent 的 MCP / CLI 调用走同一条 `invoke()` 总线**——人直接在画布上比较、勾选、贴批注，Agent 读 `studio_ui` 和 `studio_feedback` 就能精准干活，不用截图也不靠复制粘贴传话。**多 Agent 并行时各守自己的工作树**：分类、路径/工作区声明、越界拦下并说明原因、对接即时生效待确认，协作不再互相踩。
 
 ## 按你的场景直接进
 
@@ -33,10 +33,34 @@
 | **要做多 Agent 接手与架构梳理** | 建卡 → `edge.add` → `canvas.arrange` | 自动按拓扑分层排版、挂中文箭头标签、圈分区框，并一键导出 `studio_brief` |
 | **想顺便在项目里学习、看公式和思维导图** | 切到左侧蓝色「**学习区**」或 `study` 模板 | 完全离线渲染 Markdown 表格/代码块/公式 + 可缩放 SVG 导图 + 全屏独立查看页 |
 | **只想看 Agent 做到哪、不想估百分比** | 切到「**流程台**」 | Agent 自己调 `flow.check` 打勾（`✓`）推进的阶段清单，进度按完成项数真实展示 |
+| **多个 Agent 同时干活、怕互相覆盖** | 各工位用 `agent.update {category, worktree}` 声明分类与工作树 | 各自只写自己的路径与工作区；写到别人区域被 `409` 拦下并附解释与下一步建议；`agent.handoff` 即时生效·待确认；出错落「工作室提醒」 |
 
 ---
 
 ## 实机效果
+
+### 多 Agent 协作秩序与产出归属（v1.5.0）
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/collab-rail.png" alt="协作栏：工作室提醒（越界 409 说明 + 即时对接通知）与对接单·待确认，顶栏在场条显示每个 Agent 正在做什么" />
+      <p><b>工作室提醒 + 即时对接</b>：写到别人的工作区会被 <code>409</code> 拦下并记一条提醒，直接给出 <code>explain</code> / <code>hint</code>（先 <code>agent.checkScope</code> 看归属、再 <code>agent.handoff</code> 对接）；<code>agent.handoff</code> 即时生效、状态「待确认」，接手方可一键 <b>确认接手</b> 或 <b>退回</b>（退回自动还原双方状态）。</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/collab-stations.png" alt="右侧工位卡：分类标签（美术/前端/后端）、正在做什么、进度条、工作树路径与工作区、产出数与对接单" />
+      <p><b>工位卡：分类 · 工作树 · 即时状态</b>：每个 Agent 有明确分类（统筹 / 前端 / 后端 / 策划 / 美术 / 测试 / 通用）与工作树（<code>paths</code> 路径 + <code>rooms</code> 工作区，自建区自动归入）；卡片显示进度、守卡位置、产出数、已保留、对接状态（<code>接手自「千漓」</code> / <code>已对接给「青砖」</code>）。</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src="docs/screenshots/collab-outputs.png" alt="产出总览面板：按作者分组，卡片与文档带署名与确认人，可按类型、状态筛选与搜索并定位到卡片" />
+      <p><b>产出总览（按作者分组）</b>：每张卡与文档都署名 <code>author</code>，保留/不行标记记录确认人；按作者分组、可按类型（便签 / 交互原型 / 文档 / 图片 / SVG）与标记状态筛选、搜索并一键定位到卡片或文档；成果无需待确认，只有 <code>agent.ask {to:"主人"}</code> 或等你拍板才亮红点 + 提示音。</p>
+    </td>
+  </tr>
+</table>
+
+### 画布、流程台与学习区
 
 <table>
   <tr>

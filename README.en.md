@@ -23,7 +23,7 @@
 
 ---
 
-Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` stores each project in a plain local directory and routes **both human clicks and agent MCP calls through the same `invoke()` bus** — humans review directly on the canvas while agents inspect `studio_ui` and `studio_feedback` without taking screenshots.
+Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` stores each project in a plain local directory and routes **both human clicks and agent MCP calls through the same `invoke()` bus** — humans review directly on the canvas while agents inspect `studio_ui` and `studio_feedback` without taking screenshots. **With several agents in parallel, each stays inside its own worktree**: categories, declared paths/rooms, out-of-scope writes rejected with an explanation, and handoffs that take effect instantly while awaiting confirmation.
 
 ## Who Is This For
 
@@ -38,6 +38,29 @@ Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` sto
 ---
 
 ## Live Views
+
+### Multi-agent collaboration order & output ownership (v1.5.0)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/collab-rail.png" alt="Collaboration rail showing studio notices (scope-violation 409 explanation + instant handoff notice) and pending handoff with Confirm / Return actions" />
+      <p><b>Studio Notices + Instant Handoff</b>: Writing into another agent's worktree is rejected with <code>409</code> and logged as a studio notice carrying <code>explain</code> / <code>hint</code> (run <code>agent.checkScope</code>, then <code>agent.handoff</code>). Handoff takes effect instantly and stays pending until the receiver hits <b>Accept</b> or <b>Return</b> (which restores both sides).</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/collab-stations.png" alt="Right-rail station cards showing category chips (美术/前端/后端), current task, progress bar, worktree paths and rooms, output counts and handoff state" />
+      <p><b>Station Cards: Category · Worktree · Live State</b>: Every agent declares a category (统筹 / 前端 / 后端 / 策划 / 美术 / 测试 / 通用) and a worktree (<code>paths</code> + <code>rooms</code>; rooms it creates join automatically). Cards show progress, pinned card, output count, kept marks and handoff state.</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src="docs/screenshots/collab-outputs.png" alt="Outputs overview grouped by author: cards and docs carry author attribution and reviewer, filterable by kind and review state, searchable and jump-to-item" />
+      <p><b>Outputs Overview (grouped by author)</b>: Every card and doc records <code>author</code>; kept/rejected marks record who reviewed them. Group by author, filter by kind (note / preview / doc / image / SVG) and review state, search and jump straight to the item. Outputs need no confirmation; the red dot + sound only fire for <code>agent.ask {to:"主人"}</code> or decisions waiting on you.</p>
+    </td>
+  </tr>
+</table>
+
+### Canvas, Flow & Learn Zone
 
 <table>
   <tr>
