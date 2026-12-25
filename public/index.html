@@ -48,7 +48,7 @@
   </div>
 </aside>
 <div id="sb-backdrop"></div>
-<button id="btn-open-panel" class="float" title="展开侧栏">›</button>
+<button id="btn-open-panel" class="float" title="展开侧栏">项目</button>
 
 <main id="main">
   <header id="topbar">
@@ -100,6 +100,16 @@
   <div id="nav-banner" class="float hidden"></div>
 </main>
 
+<aside id="agent-rail" aria-label="协作 Agent 栏">
+  <header class="ar-head">
+    <b>协作 Agent</b>
+    <span id="ar-count" class="ar-count"></span>
+    <button id="ar-collapse" class="ghost-ic" title="收起协作栏">›</button>
+  </header>
+  <div id="ar-body" class="ar-body"></div>
+</aside>
+<button id="ar-open" class="float" title="展开协作 Agent 栏">协作</button>
+
 <div id="popover" class="float hidden"></div>
 <div id="ctx-menu" class="float hidden"></div>
 <div id="composer" class="float hidden"></div>
@@ -111,6 +121,7 @@
 <div id="marquee" class="hidden"></div>
 <input type="file" id="file-input" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden>
 <script src="/render-md.js"></script>
+<script src="/assistant.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

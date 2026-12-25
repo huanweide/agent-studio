@@ -6,10 +6,10 @@
 
 **An infinite canvas & MCP workspace shared by humans and AI agents — zero screenshots, zero dependencies, local-first.**
 
-[![Release](https://img.shields.io/badge/Release-v1.1.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.3.0)
 [![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-second-quick-start)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-verified-capabilities--boundaries)
-[![MCP](https://img.shields.io/badge/MCP-11_Tools-2F6FEB?style=flat-square)](#-install-agent-skill--mcp)
+[![MCP](https://img.shields.io/badge/MCP-13_Tools-2F6FEB?style=flat-square)](#-install-agent-skill--mcp)
 [![Skill](https://img.shields.io/badge/Skill-Ready-C2501F?style=flat-square)](skills/agent-studio/SKILL.md)
 [![License](https://img.shields.io/badge/License-MIT-6E6A5E?style=flat-square)](LICENSE)
 

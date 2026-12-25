@@ -38,6 +38,18 @@ function parseVal(v) {
   try { return JSON.parse(v); } catch { return v; }
 }
 
+function fileToDataUrl(f) {
+  const ext = String(f).toLowerCase().match(/\.([a-z0-9]+)$/); const ex = ext ? ext[1] : '';
+  const mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' }[ex];
+  if (!mime) die('只支持 png / jpg / gif / webp / svg 图片：' + f);
+  if (!fs.existsSync(f)) die('图片不存在：' + f);
+  return 'data:' + mime + ';base64,' + fs.readFileSync(f).toString('base64');
+}
+async function uploadShot(p, file) {
+  const j = await postJson(`/api/projects/${p.id}/upload`, { name: String(file).split(/[\\/]/).pop(), dataUrl: fileToDataUrl(file) });
+  return j.url;
+}
+
 async function resolveProject(ref) {
   if (!ref) die('缺少项目（写项目 id 或项目名的一部分）');
   const { projects } = await getJson('/api/studio');
@@ -110,11 +122,12 @@ async function main() {
   feedback <项目> [--json]                 人机裁决汇总（保留 / 否决 / 未处理批注 / 行动清单）
   brief <项目> [--json]                    项目速览（供其他 Agent 一眼接手工作区与学习区）
   open <项目> [--room=id] [--item=id] [--view] [--browser]  替用户切换/聚焦或打开新窗口
-  do <项目> <action> [--k=v ...] [--htmlFile=..] [--svgFile=..] [--json]  以 Agent 身份调动作
+  do <项目> <action> [--k=v ...] [--htmlFile=..] [--svgFile=..] [--shots=a.png,b.png] [--json]  以 Agent 身份调动作
+  shot <项目> --file=截图.png              上传截图附件 → 返回 /p/<pid>/assets/… 地址（给 agent.report / agent.ask 的 --shots 用）
   watch <项目> [秒=20] [--types=a,b]       等新事件
   export <项目>                            打印 SPEC-OUT Markdown
   board <项目> [--room=id] [--zone=分区名] [--out=..png] [--no-shot] [--width=1440] [--height=900]
-                                           ★给斯瑞看板一条龙：切屏 + 适应全板 + 白板截图 + 标注清单（默认展示只发这两样；10 秒内出结果）
+                                           ★给用户看板一条龙：切屏 + 适应全板 + 白板截图 + 标注清单（默认展示只发这两样；10 秒内出结果）
   bg <项目> (--file=图片.png|.gif [--fit=cover|contain|tile] [--dim=0.15] | --url=https://… | --clear)
                                            画布背景换成图片/动图 GIF（传到项目 assets 再设）；--clear 恢复纸色点阵
 
@@ -187,7 +200,7 @@ async function main() {
     let group = '';
     for (const c of j.capabilities) {
       if (c.group !== group) { group = c.group; console.log('\n【' + group + '】'); }
-      console.log(`  ${c.action.padEnd(20)} ${c.actor === 'human' ? '[仅人]' : '      '} ${c.desc}\n     参数：${Object.keys(c.args || {}).map((k) => k + ':' + c.args[k]).join('  ') || '（无）'}`);
+      console.log(`  ${c.action.padEnd(20)} ${c.actor === 'human' ? '[已开放]' : '        '} ${c.desc}\n     参数：${Object.keys(c.args || {}).map((k) => k + ':' + c.args[k]).join('  ') || '（无）'}`);
     }
     console.log(`\n工具：${j.tools.join(' / ')}`);
     return;
@@ -275,6 +288,17 @@ async function main() {
     console.log(JSON.stringify(out, null, 2));
     return;
   }
+  if (cmd === 'shot') {
+    const p = await resolveProject(positionals[0]);
+    const f = flags.file || flags.path || positionals[1];
+    if (!f && !flags.dataUrl) die('用法：node agent.mjs shot <项目> --file=截图.png（支持 png/jpg/gif/webp/svg，≤12MB）');
+    const j = await postJson(`/api/projects/${p.id}/upload`, { name: f ? String(f).split(/[\\/]/).pop() : 'shot.png', dataUrl: fileToDataUrl(f) });
+    if (flags.json) return console.log(JSON.stringify(j, null, 2));
+    console.log(`✓ 截图已上传：${j.url}  (${j.bytes} B)`);
+    console.log(`  附到报告：node agent.mjs do ${p.id} agent.report --title="…" --shots=${j.url}`);
+    console.log(`  附到标注：node agent.mjs do ${p.id} agent.ask --to=某Agent --text="…" --shots=${j.url}`);
+    return;
+  }
   if (cmd === 'do') {
     const p = await resolveProject(positionals[0]);
     const action = positionals[1];
@@ -284,6 +308,13 @@ async function main() {
       if (k === 'json' || k === 'author') continue;
       if (k === 'htmlFile') { args.html = fs.readFileSync(String(v), 'utf8'); continue; }
       if (k === 'svgFile') { args.svg = fs.readFileSync(String(v), 'utf8'); continue; }
+      if (k === 'shot' || k === 'shots') {
+        const items = String(v).split(',').map((x) => x.trim()).filter(Boolean);
+        const urls = [];
+        for (const it of items) urls.push(/^\/p\//.test(it) ? it : await uploadShot(p, it));
+        args.shots = urls;
+        continue;
+      }
       args[k] = parseVal(v);
     }
     try {
@@ -301,7 +332,7 @@ async function main() {
         else console.log('  ' + JSON.stringify(r).slice(0, 300));
         if (r.location) console.log(`  位置：${r.location.viewUrl || r.location.itemUrl || r.location.roomUrl || r.location.projectUrl}${r.location.filePath ? '  文件：' + r.location.filePath : ''}`);
       }
-    } catch (e) { die(e.message + (e.status === 403 ? '（该动作仅人可操作）' : '')); }
+    } catch (e) { die(e.message + (e.status === 403 ? '（403：该动作被拒绝）' : '')); }
     return;
   }
   if (cmd === 'feedback') {

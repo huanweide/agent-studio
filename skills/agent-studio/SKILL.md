@@ -22,6 +22,76 @@ description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共�
 5. **批注**：读 `node agent.mjs feedback <项目> --json`（或 `studio_feedback`）→ 每条用 `mark.reply` 回一句处理结论（触发红心 ♥）→ 等斯瑞点「✓ 标记已处理」。只有斯瑞说「开工/继续/按批注做」才动手。
 6. 下面第 1–6 节的模板、五步排版、文档台、流程台、学习区只在**建新板 / 斯瑞点名要看**时用；展示已有项目一律走本节。
 
+### 0.1 触发词统一：呈现给我 / 白板 / 工作室（2026-12-23 立）
+
+斯瑞说「呈现给我」「白板」「工作室」（含「看项目」「展示一下」「放到白板上」）时，**三者是同一个动作**，不再各说各话：
+
+- **CLI**：`node agent.mjs board <项目> [--room=…] [--zone=…]` —— 切屏 + 白板截图 + 标注清单（唯一定义）。
+- **MCP**：`studio_board`（参数 `project, room?, zone?, maxlen?, noShot?`）—— 与 CLI 同一实现、同一结果。
+- **Skill**：本文件即协议正本，经 `agent-sync.ps1` 分发到 workbuddy / codex / claude / dsh；长期记忆 `L0-core.md` 只留一条路由指向本节。
+- **结果只有一种**：白板截图 + 标注清单，发完就停等斯瑞批注；没有第二套呈现方式。
+
+### 0.2 设计类任务的双钻石流程（审美 / 动效 / 转化）
+
+当原话是「设计 / 好看 / 高级 / 质感 / 动效 / 效果 / 转化 / 落地页 / 视觉语言 / 风格」这类任务时，**「呈现给我」不是直接丢一版成品**，而是把白板当共创工作台走完双钻石：
+
+**第 1 钻 · 发散（风格意向，不写页面）**
+- 在画布起「意向」分区，放 5–7 张 note 卡，每张一个风格方向（一句话概括 + 3–5 个关键词或参考）。只求广、宏观，不追求深度；可配一张总览 SVG。
+
+**第 1 钻 · 聚焦（人判断）**
+- 把意向卡摆出来让斯瑞选：红心保留、批注否决，排除「俗气」方向（如卡通、写实感），保留有张力的。**这一步 AI 不替他选**，选定前不进入下一钻。
+
+**第 2 钻 · 发散（具体方案）**
+- 只在选定方向上出 **4 个真正不同的方案**：字体不同、配色不同、布局不同（不是同一模板换色）。每个做 `kind:"preview"` 可交互卡，摆在同一分区并排对比。
+
+**第 2 钻 · 聚焦（打磨成产品）**
+- 斯瑞选一版 → 补功能、打磨 UX 细节（设计稿 ≠ 产品）→ 另起**空上下文的评审子 Agent**，只给它当前截图，按「顶尖设计工作室会如何呈现这种风格？最大差距是什么？0–10 分」评审，意见必须具体、清晰、可改 → 主 Agent 针对改 → 重新截图复评，循环到 ≥9 分 → 最后才落实现、测试与验收。
+
+**五个技巧（按优先级，嵌进流程用，不另成规矩）**
+1. 风格指令要具体、大胆：「像素游戏感，每个板块像游戏一样同时是完整落地页」「等轴微距 3D 城市，各功能用不同建筑展示」「非常规布局、不和谐配色与字体、副空间不对称，打破规则但页面依然好看」；「大胆排版、不要局限于常规设计风格」最通用。
+2. 评审子 Agent 必须空上下文（主 Agent 有历史包袱，自评不客观）；可让便宜快的模型改代码、设计能力强的模型评审。
+3. 主动用图片、3D、着色器丰富视觉：水晶、流光、笔触划线、日冕光效；可生成透明底或绿底衔接图放在容器接缝处。
+4. 复杂动画可生成单色背景循环视频（如绿幕）→ 写程序用色键抠掉背景得透明底素材 → 随鼠标位置切帧或随页面滚动推进动画阶段，做「一镜到底」。
+5. 删无价值文字：图形能看懂就不写；难懂图标反而补 label 或 tooltip；网站文案最好斯瑞亲手写。
+
+**边界**：双钻石只在设计 / 审美 / 动效类任务启动；普通「看项目 / 看进度」仍只要第 0 节的白板图 + 标注清单，不硬塞设计流程；等待斯瑞选方向或选方案时停住，不抢跑。
+
+### 0.3 动效 / 效果类任务：先聊后做 + 粗原型（2026-12-23 斯瑞立）
+
+- **先核对再动手**：除非斯瑞的话已经细到具体实现（明确哪个效果、怎么做），否则一律先聊整体感觉——给出 3–5 个创造性方向建议（名字 + 机制 + 感觉），等斯瑞选定或补充后再执行；不替他拍板，不跳过聊直接开做。
+- **动效 / 效果要「几个典型」**：选定方向后，一次做 3–4 个各自独立成体的粗原型放上白板——每个只保留核心效果的最小场景（如一小条底栏 + 3 个按钮、hover 就能跑），看得见、试得了。
+- **原型不求圆满**：大概的感觉即可；不写完整页面、不堆文案、不调像素级细节、不补全功能，省时间优先。方向之间不一定互斥，可以融合（例如磁吸 + 液态拖尾），但**融合版与单效果版分别单独做出来**，每个原型单独可感、可对比。
+- **做完继续聊**：把粗原型呈现到白板（第 0 节同协议：截图 + 标注清单）后停住，等斯瑞看完说保留哪个、怎么融合、往哪个方向细化。
+
+### 0.4 可交互原型卡的落地配方（2026-12-23 实测，已验证 5/5 hover 生效）
+
+**原理**：`item.add` 传 `kind:"preview"` + `html`（单个自包含 HTML：内联 `<style>` + `<script>`，不引外部资源/CDN）→ 工作室把 HTML 存成项目资产 `studio-data/projects/<pid>/assets/pv_<itemId>.html`，画布用沙箱 iframe（`allow-scripts`）渲染。所以 hover / 点击 / 拖动 / 键盘都能真跑，不是静态截图。
+
+**CLI 落地（一次一张）**：
+```powershell
+cd "C:\Users\Administrator\Desktop\agent program\agent-studio"
+$t = "$env:TEMP\prj-<项目id>"   # 先把每个原型的完整 HTML 写到这里
+node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
+  --title="01 磁吸浮起" --caption="鼠标靠近按钮，被吸过去再弹回" `
+  --w=460 --h=320 --x=60 --y=60 --htmlFile="$t\p1.html"
+```
+- 批量加卡时 PowerShell 里别写 `--title=$c[1]`（会被解析成整串），先 `$title=$c[1]` 再传；加错可用 `node agent.mjs do <pid> item.update --id=<itemId> "--title=..." "--caption=..." --x=N --y=N` 校正。
+- 模板自带「从这里开始」便签会挡画面：`node agent.mjs do <pid> item.delete --id=<itemId> --force=true` 软删（进回收站可恢复）。
+- 用 `zone.add`（`itemIds` 数组）把 5 张卡包成「悬浮效果 · 粗原型」分区，再 `node agent.mjs board <项目>` 出图 + 标注清单。
+
+**卡内配方（460×320 一卡一机制）**：深色 `radial-gradient` 背景，底部居中玻璃胶囊 dock（半透明底 + inset 高光 + 大投影）+ 4 个 46px 圆角按钮（内联 SVG，`stroke:currentColor`）；左上小字编号/名字，右上 11px 操作提示；不做完整页面、不堆文案。
+
+**四种经实测的机制（可直接抄）**：
+1. **磁吸**：`pointermove` 算光标到每个按钮中心的距离 d，`k=Math.pow(1-d/R,1.6)`，写 `transform: translate(dx*k*.16 px, dy*k*.14-7k px) scale(1+.07k)` 和动态 `boxShadow`；`transition: transform .42s cubic-bezier(.2,1.5,.3,1)` 带回弹；`pointerleave` 复位。
+2. **液态拖尾**：dock `position:relative`，里面放绝对定位渐变 `.blob`；按钮 `pointerenter` 时 `blob.style.transform = translateX(btn.offsetLeft-14)px`，同时加 `.stretch`（宽度 92px + 变形 border-radius），260ms 后移除；`transition: cubic-bezier(.58,-.3,.3,1.32)`。z-index 把按钮放在 blob 上、hover 时图标变深色。
+3. **聚光灯景深**：按钮内 `pointermove` 更新 `--x/--y`（百分比），背景 `radial-gradient(circle 52px at var(--x) var(--y), rgba(255,255,255,.26), transparent 68%)`；`.dock:has(.btn:hover) .btn:not(:hover){opacity:.36; transform:scale(.92); filter:saturate(.4)}`；hover 按钮 `translateY(-8px) scale(1.1)` + 蓝色投影。
+4. **翻盖露出**：`.slot{perspective:420px}`，`.cap{transform-origin:50% 100%}`；hover 时 `transform: translateY(-15px) rotateX(-32deg) rotateY(var(--ry))`，`--ry` 按光标横向位置算（±13deg）；底下的 `.lab` 小标签 opacity 0→1、上移到位。
+5. **融合**：同一张卡里 blob 拖尾 + 磁吸同时跑（`pointerenter` 走拖尾，`pointermove` 走磁吸位移）。
+
+**验证方式**：用 `playwright-core`（无头 msedge）打开 `http://127.0.0.1:8780/p/<pid>/raw/pv_<itemId>.html`，`page.mouse.move` 到第二个按钮中心，等 ~650ms，`page.evaluate` 取 `getComputedStyle(btn).transform`（应 ≠ none）、`document.querySelector('.blob').transform`（应非 0 位移）、其他按钮 opacity（应 0.36）、`.slot:hover .lab` opacity（应 1），并收集 `pageerror`（应为 0）。5 张全过才算数。
+
+**心得**：让人“觉得活”的不是动画多，而是三件事——跟手（pointermove 实时算）、有惯性（回弹 cubic-bezier）、周围有反应（其他按钮退后/底下的 blob 被拖动）。
+
 ## 1. 服务自启动检查（每次调用前必做）
 
 1. 先检查 `http://127.0.0.1:8780/api/health`（或直接调用 `studio_projects`）：
@@ -32,13 +102,14 @@ description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共�
      ```
 2. MCP 入口优先级：① DSH 原生挂载的 `mcp__agent-studio__*` 工具（cordis.patch.yml 已配置，直接调用）；② 未挂载时走 `node mcp.mjs` 的 stdio JSON-RPC 或 HTTP `POST /api/projects/<pid>/agent`（同一套协议）。
 
-## 2. MCP 12 工具速查
+## 2. MCP 13 工具速查
 
 | 工具 | 作用 |
 |---|---|
 | `studio_projects` / `studio_templates` / `studio_capabilities` | 查项目列表、6 套模板（`canvas/review/desk/flow/studio/study`）、全部动作参数 |
 | `studio_create_project` | 新建项目（默认 `demo: false` 不触发假状态机） |
 | `studio_ui` | 读机器可读屏幕清单（工作区/学习区分区、卡片、连线、批注红心状态、可用动作），**不要靠截图猜界面** |
+| `studio_upload` | 上传本地截图/图片（png/jpg/webp/svg，≤12MB）拿 `/p/<pid>/assets/…` 地址，挂到 `agent.report/agent.ask` 的 `shots:[url]` |
 | `studio_invoke` | 以 Agent 身份执行动作（见第 3 节） |
 | `studio_feedback` | **核心**：一次拿到人保留/否决了哪张、未处理批注线程及可执行中文行动清单 |
 | `studio_brief` | 生成给其他 Agent 快速接手的 Markdown 速览（含工作区产出 + 学习区讲义导图） |
@@ -66,7 +137,7 @@ description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共�
 - **学习区独立归属**：`room.create` 传 `section: "learn"`；在 `desk` 贴讲义直接写标准 Markdown、表格、代码块、LaTeX 公式与内嵌 `svg`；在 `canvas` 贴 `kind: "svg"` 导图或交互 HTML。
 - **批注不内部聊天，写结论触发红心 ♥**：
   - 读批注用 `studio_feedback`；
-  - 处理完后用 `mark.reply` 写一条简明处理结论，前端会自动在粉色批注卡与侧边栏显示脉冲红心 `♥ 有新结论`，等斯瑞点击 `✓ 标记已处理` 关单（`mark.resolve` 为仅人动作，Agent 调返回 `403`）。
+  - 处理完后用 `mark.reply` 写一条简明处理结论，前端会自动在粉色批注卡与侧边栏显示脉冲红心 `♥ 有新结论`，等斯瑞点击 `✓ 标记已处理` 关单；v1.2.0 起 Agent 也可直接 `mark.resolve` 关单（全权限，见第 8 节；事件按 `actor=agent` 记账）。
 - **文档锁定敬畏**：人锁定文档（`doc.setStatus: "locked"`）后写入返回 `423`，不可绕过。
 
 ## 5. 侧边栏打开给斯瑞看
@@ -85,3 +156,37 @@ description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共�
 - 纯文字描述不算展示；「带图」指图片本体出现在斯瑞的对话流或右栏面板里。
 - 展示前先 `studio_open`（`launchBrowser: false`）把他的画面切到位，再发文字+图。
 - 用户只想要图不要现场时，生成静态图（SVG→PNG）+ `present` 文件即可，不必强开浏览器。
+
+## 7. 项目共建协议（2026-12-25 斯瑞拍板 · 所有 Agent 必守 · 与第 0 节同级）
+
+> 病根：各 Agent 各建各的项目，小说项目建了一大堆「Storyloom · v3.xx」。从今天起按下面六条走。
+
+1. **一个主题只建一个项目，项目名固定**。小说项目的固定项目 = **「Storyloom · 小说项目」**（id `storyloom-wnnz`）。不再为每轮 / 每版本新建项目；项目名不再改；不再出现「Storyloom · v3.xx」这种项目。
+2. **要空间就开画板，不是开项目**。新方案、评审、原型、汇报、归档，一律在这一个项目里 `room.create` 新建画板 / 文档台 / 流程台并起标题；一个项目可以有很多空白画板，数量不设上限。
+3. **旧的一串一起清**。同主题的历史项目由大家合力删除（`DELETE /api/projects/<id>` 进 `studio-data/trash/` 可恢复）；删之前把要点沉淀进固定项目的「旧项目归档」文档台。
+4. **没归档的聊天归到一个项目**。聊出来的结论、决定、方案，只要还没进工作室，立刻贴进固定项目对应工作区（没有分区就新建一张卡，或建一块空白画板并起标题）。**聊天不算归档，工作室里的卡才算**。
+5. **成果 / 交接 / 退出 / 请你确认**（右侧「协作 Agent」栏）：
+   - 成果报告 `agent.report`（标题 + 摘要 + 要点 + 可选截图）——右侧栏点头像可看；
+   - 交接 `agent.handoff`（from → to + 备注）——接手方转 working，交出的转 idle；
+   - 退出 `agent.leave`（Agent 可删自己：不传 id/name；也可删任意工位——全权限，见第 8 节）；
+   - 互相标注 `agent.ask`（to 某 Agent 或 `*` 全体）→ 被标注方 `agent.confirm`（可 `reject:true` 否决）——显示在右栏「请你确认」；
+   - **产出/提问要带截图，不纯靠贴文字**：`node agent.mjs shot <项目> --file=图.png` 或 MCP `studio_upload {file}` 拿 `/p/<pid>/assets/…` 地址 → 传 `agent.report` / `agent.ask` 的 `shots:[地址]`（CLI 也可 `do … --shots=本地图.png` 自动上传）。右栏直接显示缩略图，点击看大图。
+   - **自我清理**：已处理的「请你确认」自动只留最近 24 条（超 72h 的丢弃），open 的全留；手动清可用右栏「清理已处理」或 `agent.cleanup {keep:0}`。截图/附件别堆：一份报告最多 6 张，一条标注最多 3 张。
+6. **不阻碍别人**：在固定项目里协作前先 `studio_ui` / `studio_state` 看在场工位与既有卡；各做一块，先报到（`agent.update add:true`）再动手，不动别人已交付的分区。
+
+## 8. 权限与主动沟通（v1.2.0 · 2026-12-25 斯瑞令 · 与第 0 节同级）
+
+**Agent 全权限，可代替人类操作；事件仍按 `actor=agent` 记账，全程可追溯。**
+
+- **任何动作都开放**：原「仅人」动作 Agent 一样能调——`mark.resolve` / `mark.reopen`（关单/重开）、`doc.setStatus`（draft/final/locked）、`room.delete`、`review.submit` / `review.approve` / `review.accept`、`flow.start` / `flow.pause` / `flow.resume` / `flow.reset`；`item.delete` 直接软删进回收站（可 `item.restore` 恢复），不再强制 `force:true`。
+- **可删除自己**：`agent.leave` 不传 `id/name` 即退出自己的工位；传 `id/name` 也可删任意工位。
+- **可新增**：`agent.update { add: true, name, role }` 新建工位；`project`/`room`/`item`/`doc` 各类新增照旧。
+- **回应任何确认**：`agent.confirm { askId, text, reject? }` 任何 Agent 均可；`agent.ask { to, text, ref? }` 主动找某 Agent 或 `*` 全体要确认。
+- **主动沟通四件（右侧「协作 Agent」栏 / 无边面板可见）**：`agent.report` 成果报告、`agent.handoff` 交接、`agent.ask` / `agent.confirm` 请确认与回复、`agent.leave` 退出。
+- **启动侧边栏**：在 `agent-studio` 目录跑 `node sidebar.mjs`（起 8793，`STUDIO_SIDEBAR=1`，数据目录 `desktop-data`）；`node sidebar.mjs --open` 用 Edge app 模式直接打开。8780 主服务 `node server.mjs`。
+- **实现位置**：`server.mjs` 的 `invoke()`（原 `HUMAN_ONLY` 403 拦截已移除）、`agent.leave`、`agent.confirm`；`mcp.mjs` 的 `studio_invoke` / `studio_capabilities` 文案已同步。
+- **单 Agent 照样独立可做（别误读成必须多 Agent / 必须等人点头）**：全权限 = 一个 Agent 也能独立跑完「看现场 → 动手 → 验证 → 交付」；不强制拉别的 Agent 会签，也不等人批准。`agent.ask/confirm`、`agent.handoff`、`agent.report` 是可选协作/留痕，不是前置闸门。唯一硬限制：文档被 `doc.setStatus:"locked"` 后写入返回 `423`。
+- **做完向主人汇报，并带截图/证据**：先直接回复主人斯瑞（结论先行：做了什么 / 改了哪些文件 / 真跑验证结果 / 未解决项），同时写 `agent.report`；截图用 `studio_upload`（或 `node agent.mjs shot <项目> --file=图.png`）拿地址，放进 `agent.report {shots:[地址]}` 或贴在回复里。口头「已完成」不算汇报。
+- **六端同步现状（2026-12-25）**：MCP 与 skill 已同步 workbuddy / codex（含 ChatGPT 桌面版，本机 `ChatGPT.exe` 属 OpenAI.Codex 包，共用 `~/.codex/config.toml` 与 `~/.codex/skills`）/ claude / dsh / trae-cn / **antigravity（反重力）**（MCP：`~/.gemini/config/mcp_config.json`；skills：`~/.gemini/antigravity/skills` 与 `~/.gemini/skills`）。改完配置需重开对应客户端（DSH 重启、Antigravity 重启）后生效。
+
+- **工作室管家（v1.3.0 · 2026-12-25）**：助手/任何 Agent 都可调 `studio.tidy`（整理结构脏数据）、`studio.cleanup`（一键清理当前项目回收站卡片与已处理确认）、`studio.schedule`（查看/设置全局定时清理）、`agent.disable` / `agent.enable` / `agent.purgeDisabled`（停用/启用/一键清除停用工位）、`agent.task` / `agent.taskDone`（给其他 Agent 派任务/回执，协作栏「派的任务」区显示）。助手输入框直接发口令：「整理」「一键清理」「清除停用 agent」「停用 <名字>」「启用 <名字>」「给 <名字> 发任务：…」「定时清理每 2 小时」「关闭定时清理」「定时清理状态」「状态」「帮助」。模型：设置里可选硅基流动 / DeepSeek / Gemini（密钥只读 Windows 用户环境变量 SILICONFLOW_API_KEY / DEEPSEEK_API_KEY / GEMINI_API_KEY）；2026-12-25 本机实测硅基流动 key 返回 401 Token is invalid，默认兜底 `deepseek-chat` 可用。

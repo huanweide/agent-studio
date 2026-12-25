@@ -262,8 +262,12 @@ studio-data/
 
 **权限规则（服务端强制）**：
 
-- `actor.kind === "agent"` 时：`mark.resolve` / `mark.reopen`、`doc.setStatus`、`flow.start|pause|resume|reset`、`item.delete`（无 `force`）、`room.delete` 一律返回 403，并在错误里写明"仅人可操作"。LLM 可以创建批注、回复、加卡、写文档、报流程进度、改工位。
-- 其余动作人机同权。
+**v1.3.0（2026-12-25）：工作室管家。** 新增 `studio.tidy` / `studio.cleanup` / `studio.schedule` / `agent.disable` / `agent.enable` / `agent.purgeDisabled` / `agent.task` / `agent.taskDone` 八个动作；`/api/housekeeping`（GET 状态，POST `run|tidy|purge-disabled|config`）；`/api/projects/<pid>/assistant`（助手口令，走同一 `invoke()` 总线）；助手模型路由 `lib/llm.mjs`（硅基流动 / DeepSeek / Gemini），定时清理在服务内运行并持久化到 `studio-data/housekeeping.json`。
+
+**v1.2.0（2026-12-25 斯瑞令）：Agent 全权限，代替人类操作。**
+- `actor.kind === "agent"` 时所有动作都可执行（原「仅人」的 `mark.resolve` / `mark.reopen`、`doc.setStatus`、`flow.start|pause|resume|reset`、`room.delete`、`review.submit/approve/accept` 均放行；`item.delete` 直接软删进回收站，不再要求 `force:true`）。事件仍按 `actor=agent` 记账可追溯；`lib/capabilities.mjs` 的 `actor:'human'` 仅作历史标记。
+- Agent 可删自己（`agent.leave` 不传 id/name）、可删任意工位、可新增工位（`agent.update {add:true}`）、可回应任何「请你确认」（`agent.confirm`）。
+- 锁定的文档再次写入仍是 `423`（与 actor 无关）。
 
 **动作返回值**：`invoke` 返回 `{ok:true, result, project, state}`；失败返回 `{ok:false, error}` + HTTP 4xx。`result` 里带新对象（如 `{item}`, `{mark}`, `{doc}`, `{stage}`, `{agent}`）方便 LLM 接着用。
 

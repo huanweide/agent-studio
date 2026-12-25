@@ -6,10 +6,10 @@
 
 **让人和 Agent 共用一块自由画布：零截图、零构建、直连操控。**
 
-[![Release](https://img.shields.io/badge/Release-v1.1.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.3.0)
 [![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-秒启动)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-可验证能力与边界)
-[![MCP](https://img.shields.io/badge/MCP-11_Tools-2F6FEB?style=flat-square)](#-安装-agent-skill-与-mcp)
+[![MCP](https://img.shields.io/badge/MCP-13_Tools-2F6FEB?style=flat-square)](#-安装-agent-skill-与-mcp)
 [![Skill](https://img.shields.io/badge/Skill-Ready-C2501F?style=flat-square)](skills/agent-studio/SKILL.md)
 [![License](https://img.shields.io/badge/License-MIT-6E6A5E?style=flat-square)](LICENSE)
 
@@ -86,8 +86,8 @@
 |---|---|---|
 | **运行时依赖** | `0` 个 npm 第三方包 | 纯 Node.js 18+ 原生 HTTP + 原生浏览器 JS/CSS（含离线公式与 Markdown 渲染器） |
 | **统一动作总线** | `44` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单、画布背景图/动图（`project.background`） |
-| **MCP 与 CLI** | `12` 个 MCP 工具 · `19` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`/`studio_board`，CLI 自带 `doctor` 与 `metrics`、`board`（一键白板截图+标注清单）、`bg`（画布背景） |
-| **权限与隔离** | `403` / `423` 硬门禁 + CSP 沙箱 | 关单（`mark.resolve`）与锁文档（`doc.setStatus`）仅人可点；`preview` 走 `sandbox allow-scripts` |
+| **MCP 与 CLI** | `13` 个 MCP 工具 · `19` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`/`studio_board`，CLI 自带 `doctor` 与 `metrics`、`board`（一键白板截图+标注清单）、`bg`（画布背景） |
+| **权限与隔离** | **Agent 全权限（v1.2.0）** + `423` 锁文档硬门禁 + CSP 沙箱 | 原先「仅人」的动作对 Agent 全面开放（`mark.resolve`/`mark.reopen`、`doc.setStatus`、`room.delete`、`review.*`、`flow.start/pause/resume/reset`、`item.delete` 直接软删）；Agent 可删自己（`agent.leave` 不传 id）、可新增（`agent.update add:true`）、可代替人类操作（事件按 `actor=agent` 记账）；锁定的文档写入仍 `423`；`preview` 走 `sandbox allow-scripts` |
 | **运行遥测与 CI** | `/api/metrics` + GitHub Actions | 内存实时统计 p50/p95 延迟与人机动作比，4xx/慢请求落盘；PR 自动跑 `lint` + `verify:ci` |
 | **内置大模型权重** | ❌ 不内置 | 作为工作空间与协议底座，接入你现有的 Antigravity / Claude Code / Codex / Cursor 等 Agent |
 | **云端同步 / 多人协同** | ❌ 不支持 | 单人 + 多 Agent 本机优先，所有数据落盘在 `studio-data/projects/<id>/` |
@@ -172,12 +172,12 @@ Agent（MCP / CLI）  ── POST /agent  ──┘       │                   
 人的点击与 Agent 的工具调用最终汇聚到 `invoke()`（`server.mjs`），原子落盘并实时同步到浏览器前端；HTTP 耗时、错误与人机动作比实时汇总至 `/api/metrics` 与 `studio-data/metrics-errors.jsonl`。
 
 <details>
-<summary>展开查看：仓库目录结构 &amp; 11 个 MCP 工具清单</summary>
+<summary>展开查看：仓库目录结构 &amp; 13 个 MCP 工具清单</summary>
 
 ```text
 agent-studio/
 ├── server.mjs                  # HTTP 服务、invoke() 动作总线、拓扑排版、/api/metrics 遥测
-├── mcp.mjs                     # MCP stdio JSON-RPC 服务（11 个工具）
+├── mcp.mjs                     # MCP stdio JSON-RPC 服务（13 个工具）
 ├── agent.mjs                   # CLI 客户端（19 条命令，含 doctor / metrics / board / bg）
 ├── lib/                        # store.mjs、templates.mjs（6 模板）、capabilities.mjs（44 动作）
 ├── public/                     # index.html、styles.css、render-md.js（离线渲染）、app.js
@@ -187,7 +187,7 @@ agent-studio/
 └── scripts/                    # art.mjs、seed-demo.mjs、lint.mjs、verify.mjs、build-release.ps1、board.mjs、lint-board.mjs
 ```
 
-**12 个 MCP 工具**：`studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export` · `studio_board`。
+**13 个 MCP 工具**：`studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_upload` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export` · `studio_board`。
 
 </details>
 
@@ -215,3 +215,7 @@ agent-studio/
 如果 `agent-studio` 帮你告别了漫无止境的聊天翻页，欢迎点一颗 ⭐ **Star** 支持一下！
 
 </div>
+
+## 桌面评审
+
+[Windows 安装、MCP 配置、原会话评审与验收](DESKTOP.md) · 侧栏 8793。原服务 8780 保持独立。

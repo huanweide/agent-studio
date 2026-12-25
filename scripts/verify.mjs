@@ -174,10 +174,11 @@ async function testProtocolAndSecurity() {
       action: 'doc.create', args: { roomId: workDesk.id, title: '锁测试', text: '第一段' },
     });
     const docId = doc.data.result.doc.id;
-    const lock403 = await req('POST', `/api/projects/${pid}/agent`, {
+    // v1.2.0（2026-12-25）：Agent 全权限——原仅人动作（doc.setStatus 等）Agent 也 200；锁住后写仍 423
+    const lockAgent = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'doc.setStatus', args: { roomId: workDesk.id, docId, status: 'locked' },
     });
-    assert.equal(lock403.status, 403);
+    assert.equal(lockAgent.status, 200);
     const lockHuman = await req('POST', `/api/projects/${pid}/action`, {
       action: 'doc.setStatus', args: { roomId: workDesk.id, docId, status: 'locked' },
     });
@@ -225,7 +226,7 @@ async function testProtocolAndSecurity() {
   } finally {
     await req('DELETE', `/api/projects/${pid}`);
   }
-  console.log('   ✓ 协议、403/423、CSP 沙箱、feedback/brief、metrics 全部通过');
+  console.log('   ✓ 协议、Agent 全权限/423、CSP 沙箱、feedback/brief、metrics 全部通过');
 }
 
 async function testMcp() {
@@ -427,7 +428,7 @@ async function main() {
       tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-studio-ci-'));
       BASE = `http://127.0.0.1:${port}`;
       child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-        env: { ...process.env, PORT: String(port), STUDIO_DATA_DIR: tmpDataDir },
+        env: { ...process.env, PORT: String(port), STUDIO_DATA: tmpDataDir },
         stdio: 'ignore',
       });
       await waitForHealth(BASE);
@@ -449,4 +450,5 @@ async function main() {
   }
 }
 
-await main();
+if(process.argv.includes('--review-edge')) await import('./review-edge-test.mjs');
+else await main();
