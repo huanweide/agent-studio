@@ -515,6 +515,16 @@
       + `<div class="pl-cell${working ? ' live' : ''}" title="开工中 / 在岗工位"><b>${working}<i>/${list.length}</i></b><span>开工</span></div>`;
   }
 
+  const entryGuide = () => STUDIO.projects.find(p=>p.id===PJ?.id)?.guide;
+  function guideHtml(open=false) {
+    const g=entryGuide();
+    if(!g)return '';
+    return '<details class="area-guide" '+(open?'open':'')+'><summary>开发须知 · 先读</summary><div>'+esc(g.text.replace(/^#.*\n/,''))+'</div><small>'+esc(g.file)+'</small></details>';
+  }
+  function jointHtml(job) {
+    return '<div class="area-job"><b>'+esc(job.topic)+'</b>'+(job.agreement?'<div>约定 · '+esc(job.agreement)+'</div>':'')+
+      job.members.map(x=>'<div>'+esc(x.name)+' · '+esc(x.area)+' · '+esc(x.part)+(x.need?' <strong>待 '+esc(x.need)+'</strong>':'')+'</div>').join('')+'</div>';
+  }
   function renderSidebar() {
     const cur = STUDIO.projects.find((p) => PJ && p.id === PJ.id);
     if (cur && S) { cur.name = PJ.name; cur.color = PJ.color; cur.openMarks = openMarkCount(S); cur.rooms = S.rooms.length; cur.description = PJ.description; cur.template = PJ.template; cur.demo = PJ.demo; }
@@ -536,6 +546,9 @@
     for (const g of (els.sidebar ? els.sidebar.querySelectorAll('.lp-space .lp-group') : [])) g.classList.toggle('hidden', spaceFilter !== 'all' && g.dataset.group !== spaceFilter);
     if (!PJ || !S) { els.roomListWork.innerHTML = ''; els.roomListLearn.innerHTML = ''; els.roomPanel.innerHTML = ''; return; }
     const act0 = activeRoom();
+    const areas=PJ.areas||[];
+    els.btnNewSpaceRoom.textContent=areas.length&&spaceFilter!=='learn'?'协作':'+ 新建';
+    els.btnNewSpaceRoom.title=areas.length&&spaceFilter!=='learn'?'加入共同事项或登记分工':'新建空间';
     const renderRoomBtn = (r) => {
       const ic = { canvas: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="12" height="12" rx="2"/><path d="M9 20h10a2 2 0 002-2V9"/></svg>', desk: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/></svg>', flow: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h10M4 17h13"/><circle cx="18" cy="17" r="2"/></svg>' }[r.kind];
       const tag = { canvas: '画布', desk: '文档', flow: '流程' }[r.kind];
@@ -558,7 +571,15 @@
     };
     const workRooms = S.rooms.filter((r) => (r.section || 'work') !== 'learn');
     const learnRooms = S.rooms.filter((r) => r.section === 'learn');
-    els.roomListWork.innerHTML = workRooms.length ? workRooms.map(renderRoomBtn).join('') : '<div class="mempty">暂无工作区 · 点空间右上「+ 新建」</div>';
+    if (areas.length) {
+      const old=workRooms.filter(r=>!areas.some(a=>a.roomId===r.id));
+      const wasOpen=els.roomListWork.querySelector('.area-archive')?.open;
+      const guideOpen=els.roomListWork.querySelector('.area-guide')?.open;
+      els.roomListWork.innerHTML=guideHtml(guideOpen)+areas.map(a=>{
+        const room=workRooms.find(r=>r.id===a.roomId);
+        return room?renderRoomBtn(room)+(S.joint||[]).filter(t=>t.roomId===room.id).map(jointHtml).join(''):'';
+      }).join('')+(old.length?'<details class="area-archive" '+(wasOpen||old.some(r=>r.id===act0.id)?'open':'')+'><summary>历史资料 · '+old.length+'</summary>'+old.map(renderRoomBtn).join('')+'</details>':'');
+    } else els.roomListWork.innerHTML = workRooms.length ? workRooms.map(renderRoomBtn).join('') : '<div class="mempty">暂无工作区 · 点空间右上「+ 新建」</div>';
     els.roomListLearn.innerHTML = learnRooms.length ? learnRooms.map(renderRoomBtn).join('') : '<div class="mempty">暂无学习区 · 点空间右上「+ 新建」</div>';
     els.roomPanel.innerHTML = renderRoomPanel(act0);
   }
@@ -3026,6 +3047,19 @@
   }
   function openNewRoom(defaultSection = 'work') {
     if (!PJ) { toast('先新建或进入一个项目'); return; }
+    if(PJ.areas?.length && defaultSection!=='learn'){
+      const jobs=S.joint||[];
+      const mine=jobs.find(j=>j.members.some(x=>x.kind==='human'&&x.name===STUDIO.studio.owner));
+      const row=mine?.members.find(x=>x.kind==='human'&&x.name===STUDIO.studio.owner);
+      const fields=[['topic','合作目标',mine?.topic],['part','我负责',row?.part],['need','还需要谁配合',row?.need],['agreement','共同约定',mine?.agreement]];
+      openModal('<h2>共同开发</h2>'+guideHtml(true)+
+        jobs.map(j=>jointHtml(j)+'<button class="btn ghost" data-mact="join-job" data-topic="'+esc(j.topic)+'">沿用这项约定</button>').join('')+
+        '<div class="form-row"><label for="job-area">职责区</label><select id="job-area">'+PJ.areas.map(x=>'<option '+(x.roomId===activeRoom().id?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></div>'+
+        fields.map(([k,t,v])=>'<div class="form-row"><label for="job-'+k+'">'+t+'</label><input type="text" id="job-'+k+'" value="'+esc(v)+'" maxlength="'+(k==='topic'?60:k==='agreement'?160:100)+'"></div>').join('')+
+        '<div class="modal-acts">'+(mine?'<button class="btn ghost" data-mact="job-end">我已收工</button>':'')+'<button class="btn primary" data-mact="job-start">进入共用画布</button></div>');
+      els.modalBody.dataset.project=PJ.id;
+      return;
+    }
     selectedKind = 'canvas';
     selectedSection = defaultSection === 'learn' ? 'learn' : 'work';
     openModal(`<h2>新建${selectedSection === 'learn' ? '学习区' : '工作区'}</h2><p class="lead">工作区放产出与评审，学习区放思维导图、架构说明与讲义。</p>
@@ -3134,6 +3168,19 @@
         else { PJ = j.project; S = j.state; lastUiSeq = S.ui.seq; camReady = false; render(); }
         toast(`项目「${j.project.name}」已创建`);
       } catch (e) { toast('创建失败：' + e.message, 3200); }
+      return;
+    }
+    if(['join-job','job-start','job-end'].includes(action)){
+      if(els.modalBody.dataset.project!==PJ?.id){closeModal();return;}
+      if(action==='join-job'){
+        const job=S.joint?.find(j=>j.topic===el.dataset.topic);
+        if(job){$('#job-topic').value=job.topic;$('#job-agreement').value=job.agreement;$('#job-part').focus();}
+        return;
+      }
+      if(action==='job-end'){if(await act('room.finish'))closeModal();return;}
+      const args=Object.fromEntries(['topic','part','need','agreement','area'].map(k=>[k,$('#job-'+k).value.trim()]));
+      if(!args.topic||!args.part){toast('请写明合作目标和你的分工');return;}
+      if(await act('room.create',args))closeModal();
       return;
     }
     if (action === 'create-room') {

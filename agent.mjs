@@ -2,6 +2,7 @@
 // agent工作室 · 命令行客户端（给 LLM / 终端用）
 // 用法：node agent.mjs <命令> ... ；环境变量 STUDIO_URL 可覆盖服务地址（默认 http://127.0.0.1:8780）
 import fs from 'node:fs';
+import {entryText} from './lib/shared-areas.mjs';
 import { team, taskRows, formatTeam } from './lib/team.mjs';
 const BASE = process.env.STUDIO_URL || 'http://127.0.0.1:8780';
 const AUTHOR = process.env.STUDIO_AUTHOR || 'CLI';
@@ -121,6 +122,7 @@ async function main() {
   doctor                                   环境、文件、服务健康与错误自检
   metrics                                  运行仪表盘（QPS/延迟分位/人机动作数/最近错误）
   projects                                 列出项目
+  enter <项目>                             开工前先看须知、职责区与共同约定
   templates                                列出项目模板（6 个）
   new "名称" --template=review [--desc=…]  新建项目（模板：canvas / review / desk / flow / studio / study）
   state <项目> [--json]                    项目摘要
@@ -228,6 +230,11 @@ async function main() {
   if (cmd === 'team') {
     const result = await team({ base: BASE, args: positionals, flags, author: flags.author || process.env.STUDIO_AUTHOR, getJson, postJson });
     return console.log(flags.json ? JSON.stringify(result, null, 2) : formatTeam(result));
+  }
+  if (cmd === 'enter') {
+    const {id,name,description,guide,areas,joint,pending}=await resolveProject(positionals[0]);
+    const info={id,name,description,guide,areas,joint,pending};
+    return console.log(flags.json ? JSON.stringify(info,null,2) : entryText(info));
   }
   if (cmd === 'state') {
     const p = await resolveProject(positionals[0]);

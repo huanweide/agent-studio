@@ -1,3 +1,4 @@
+import * as areas from './lib/shared-areas.mjs';
 import {arrange,verifyDockArrangement} from './lib/dock.mjs';
 import {askGemini} from './lib/gemini.mjs';
 import {assistant} from './lib/assistant.mjs';
@@ -567,6 +568,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     // ---------------- 项目 ----------------
     case 'project.update': {
+      if (args.areas !== undefined) areas.configure(ctx,args.areas,fail);
       if (args.name !== undefined) { const n = String(args.name).trim(); if (!n) fail(400, '项目名不能为空'); ctx.project.name = n.slice(0, 60); }
       if (args.description !== undefined) ctx.project.description = String(args.description).slice(0, 400);
       if (args.color !== undefined) ctx.project.color = String(args.color).slice(0, 20);
@@ -610,7 +612,23 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       result = { room: r };
       break;
     }
+    case 'room.finish': {
+      const job=areas.current(st,actor);
+      result = areas.finish(st,actor);
+      const mine = who==='agent' && job && findAgent(st,actor.name);
+      if(mine && mine.status!=='disabled') {mine.status='idle';mine.doing='';mine.itemId=null;}
+      say('收工，回收临时卡 '+result.removed+' 张', null, activeRoomOf(st));
+      break;
+    }
     case 'room.create': {
+      if (ctx.project.areas?.length && args.section !== 'learn') {
+        if(args.kind && args.kind!=='canvas') fail(400,'本项目按职责共用画布，文档与流程请复用已有空间');
+        const {room,job} = areas.join(ctx,args,actor,fail);
+        st.ui.activeRoom=room.id; st.ui.selection=[]; st.ui.openMarkId=null; st.ui.cam=null; st.ui.seq++;
+        say('进入共享区 · '+(job?.topic||room.name),room.id,room);
+        result={reused:true,roomId:room.id,job,...(!job && who==='agent'?{entry:areas.entryText(projectSummary(ctx))}:{}),location:makeLocation(ctx.id,room.id),room:{id:room.id,name:room.name,kind:room.kind,section:room.section}};
+        break;
+      }
       const kind = String(args.kind || 'canvas');
       if (!ROOM_KINDS.some((k) => k.id === kind)) fail(400, 'kind 只能是 canvas / desk / flow');
       const section = args.section === 'learn' ? 'learn' : 'work';
@@ -635,6 +653,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const r = roomById(st, args.roomId || st.ui.activeRoom);
       if (!r) fail(404, '找不到工作区');
 
+      if(ctx.project.areas?.some(x=>x.roomId===r.id)) fail(409,'共享区请用 room.finish 收工，不改区名或删除画布');
       guardRoomWrite(st, actor, r.id, 'room.rename');      const old = r.name;
       if (args.name !== undefined) {
         const n = String(args.name || '').trim(); if (!n) fail(400, '工作区名不能为空');
@@ -649,6 +668,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const r = roomById(st, args.roomId);
       if (!r) fail(404, '找不到工作区');
 
+      if(ctx.project.areas?.some(x=>x.roomId===r.id)) fail(409,'共享区请用 room.finish 收工，不改区名或删除画布');
       guardRoomWrite(st, actor, r.id, 'room.delete');      if (st.rooms.length <= 1) fail(400, '至少保留一个工作区');
       st.rooms = st.rooms.filter((x) => x.id !== r.id);
       if (st.ui.activeRoom === r.id) { st.ui.activeRoom = st.rooms[0].id; st.ui.cam = null; st.ui.selection = []; st.ui.openMarkId = null; st.ui.seq += 1; }
@@ -710,7 +730,10 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     // ---------------- 画布 ----------------
     case 'item.add': {
-      const r = pickRoom(ctx, args, 'canvas');
+      const job = areas.current(st,actor);
+      const r = pickRoom(ctx, {roomId:args.roomId || (who==='agent' && job?.roomId)}, 'canvas');
+      if(args.temporary && ctx.project.areas?.length && job?.roomId!==r.id)
+        fail(409,'临时卡先用 room.create 声明合作事项，再放入同一画布');
 
       guardRoomWrite(st, actor, r.id, 'item.add');      const kind = ['image', 'preview', 'svg'].includes(args.kind) ? args.kind : 'note';
       const defW = kind === 'preview' ? 420 : kind === 'svg' ? 520 : kind === 'image' ? 240 : 280;
@@ -734,6 +757,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         id, kind, x, y, w, deleted: false, createdAt: nowIso(),
         ai: !!args.ai, by: who, author: args.author || (who === 'agent' ? actor.name : studio.owner),
       };
+      if (job?.roomId===r.id && (args.temporary===true || (who==='agent' && args.temporary!==false))) it.draftTopic=job.topic;
       if (h) it.h = h;
       if (args.summary !== undefined) it.summary = String(args.summary).slice(0, 600);
       if (Array.isArray(args.tags)) it.tags = args.tags.map((t) => String(t).slice(0, 30)).slice(0, 12);
@@ -847,6 +871,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       for (const k of ['x', 'y']) if (Number.isFinite(Number(args[k]))) it[k] = Math.round(Number(args[k]));
       for (const k of ['w', 'h']) if (Number.isFinite(Number(args[k]))) it[k] = clamp(Math.round(Number(args[k])), 60, 1600);
       it.updatedAt = nowIso();
+      if (args.temporary===false || (it.draftTopic && (who==='human' || areas.current(st,actor)?.topic!==it.draftTopic))) delete it.draftTopic;
       say(`改卡片「${itemName(it).slice(0, 30)}」`, it.id, r);
       result = { item: it, location: makeLocation(ctx.id, r.id, it.id, it) };
       break;
@@ -1527,6 +1552,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const catNext = args.category !== undefined ? normCategory(args.category) : (a ? normCategory(a.category) : DEFAULT_CATEGORY);
       const hasWt = args.worktree !== undefined || args.worktreePaths !== undefined || args.worktreeRooms !== undefined;
       const wtNext = hasWt ? mergeWorktree(a ? a.worktree : null, args) : normWorktree(a ? a.worktree : null);
+      if(ctx.project.areas?.some(x=>wtNext.rooms.includes(x.roomId))) fail(409,'共享画布不能独占，工作树只登记自己的文件路径');
       const badRoom = wtNext.rooms.find((rid) => !st.rooms.some((r) => r.id === rid));
       if (badRoom) fail(400, `工作树里的工作区不存在：${badRoom}（先读 studio_state 拿 roomId）`);
       const conf = checkWorktreeConflict(st.roster, a ? a.id : '__new__', wtNext);
@@ -1540,7 +1566,11 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         st.roster.push(a);
       }
       if (!a) fail(404, `找不到工位：${args.id || args.name || (actor.kind === 'agent' ? actor.name : '（未指定）')}；新建请传 add:true + name`);
-      if (args.name !== undefined && args.add === undefined && args.id) a.name = String(args.name).slice(0, 20);
+      if (args.name !== undefined && args.add === undefined && args.id) {
+        const nextName=String(args.name).slice(0,20);
+        if(nextName!==a.name && areas.current(st,{kind:'agent',name:a.name})) fail(409,'请先收工再改名');
+        a.name=nextName;
+      }
       for (const k of ['role', 'glyph', 'color', 'doing', 'avatar']) if (args[k] !== undefined) a[k] = String(args[k]).slice(0, 120);
       a.category = catNext;
       a.worktree = wtNext;
@@ -1550,7 +1580,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (args.progress !== undefined) a.progress = clamp(Math.round(num(args.progress, 0)), 0, 100);
       a.lastAt = nowIso();
       say(`工位「${a.name}」${a.category} · ${a.status === 'working' ? '开工' : a.status === 'disabled' ? '已停用' : '待命'}${a.doing ? '：' + a.doing : ''}`, a.id, null);
-      result = { agent: a };
+      const cleanup = ['idle','disabled'].includes(args.status) && areas.finish(st,{kind:'agent',name:a.name});
+      result = { ...(isNew?{guide:areas.guide(pid),areas:ctx.project.areas}:{}), ...(cleanup?{cleanup}:{}), agent: a };
       break;
     }
     // ---- v1.6.0 架构图谱：四类内置卡片（功能 / 代码块 / 可交互前端构想 / 实拍对照）+ 连线 + Agent 通讯 ----
@@ -1789,6 +1820,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         }
       }
       // v1.2.0：Agent 全权限——可删自己（不传 id/name 即自己），也可删任意工位（代替人类）
+      areas.finish(st,{kind:'agent',name:a.name});
       st.roster = st.roster.filter((x) => x.id !== a.id);
       // v1.5.0：删除工位时，它名下还挂着的待确认对接单一并作废（避免右栏残留无法确认的对接单）
       for (const h of st.handoffs || []) if (h.status === 'pending' && (h.fromId === a.id || h.toId === a.id)) { h.status = 'cancelled'; h.cancelledAt = nowIso(); }
@@ -1872,6 +1904,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (!key) fail(400, '请指定要停用的工位（id 或 name）');
       const a = disableAgent(st, key, args.reason || '');
       if (!a) fail(404, '找不到工位：' + key);
+      areas.finish(st,{kind:'agent',name:a.name});
       say(`停用工位「${a.name}」${a.disabledReason ? '：' + a.disabledReason : ''}`, a.id);
       result = { agent: a };
       break;
@@ -1945,8 +1978,12 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
   if(st.learningRequired && needsPass(action,args)) st.lessons.at(-1).usedAt=nowIso();
   // 收尾：版本 + 事件 + 协作者在场登记 + 遥测 + 落盘
   recordActionMetric(action, who);
-  if (who === 'agent' && !UI_ONLY.has(action) && !action.startsWith('agent.') && !action.startsWith('atlas.')) {
+  if (who === 'agent' && action!=='room.finish' && !UI_ONLY.has(action) && !action.startsWith('agent.') && !action.startsWith('atlas.')) {
     touchRoster(st, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
+    if(action==='room.create' && result.job) {
+      const worker=findAgent(st,actor.name);
+      if(worker && worker.status!=='disabled') worker.status='working';
+    }
   }
   if (!UI_ONLY.has(action)) pushEvent(ctx, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
   st.meta.rev += 1;
@@ -2040,7 +2077,9 @@ function createProject({ name, template, description } = {}, actor = { kind: 'hu
 function projectSummary(ctx) {
   const st = ctx.state;
   const openMarks = st.rooms.reduce((s, r) => s + (r.kind === 'canvas' ? r.marks.filter((m) => m.status === 'open').length : 0), 0);
-  return { ...ctx.project, rooms: st.rooms.length, openMarks, rev: st.meta.rev };
+  const pending=ctx.project.areas?.length ? (st.tasks||[]).filter(t=>t.status==='open').slice(-12)
+    .map(t=>({id:t.id,title:t.title?.slice(0,60),to:t.toName||t.to})) : undefined;
+  return { ...ctx.project, guide:areas.guide(ctx.id), joint:st.joint, pending, rooms: st.rooms.length, openMarks, rev: st.meta.rev };
 }
 
 function deleteProject(pid) {
@@ -2127,7 +2166,7 @@ function buildUi(ctx) {
   });
   return {
     studio: { name: studio.name, owner: studio.owner, version: VERSION },
-    project: { id: ctx.id, name: ctx.project.name, template: ctx.project.template, description: ctx.project.description, color: ctx.project.color, demo: !!ctx.project.demo },
+    project: { guide:areas.guide(ctx.id), areas:ctx.project.areas, joint:st.joint, id: ctx.id, name: ctx.project.name, template: ctx.project.template, description: ctx.project.description, color: ctx.project.color, demo: !!ctx.project.demo },
     activeRoom: active.id,
     ui: { ...st.ui, selection: [...st.ui.selection] },
     rooms, controls: buildControls(st, active),
@@ -2478,6 +2517,8 @@ function buildBrief(ctx) {
   const L = [];
   L.push(`# 交接速览 · ${p.name}（新 Agent 进来默认先读这一份）`);
   L.push('');
+  const summary = projectSummary(ctx);
+  if (summary.guide || p.areas?.length) L.push(areas.entryText(summary),'');
   L.push('> ' + HANDOFF_LAYOUT);
   L.push('');
   L.push(`- **项目 ID**：\`${ctx.id}\` · 模板：\`${p.template}\` · rev ${st.meta.rev}`);

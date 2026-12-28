@@ -213,6 +213,64 @@ try {
   const capsA = (await api('GET', '/api/capabilities')).j.capabilities.map((c) => c.action);
   for (const must of ['atlas.node', 'atlas.link', 'atlas.unlink', 'atlas.remove', 'agent.msg']) assert.ok(capsA.includes(must), '缺少动作 ' + must);
 
+  // 启用共享区的项目复用老画布，同一目标只保留一份声明。
+  const demo=(await api('POST','/api/projects',{name:'共同开发',template:'canvas'})).j;
+  const shared=demo.project.id;
+  const call=async(author,action,args={},status=200)=>{
+    const res=await act(shared,author,action,args);
+    assert.equal(res.status,status,action+' '+JSON.stringify(res.j).slice(0,250));
+    return res.j.result;
+  };
+  const front=demo.state.rooms.find(x=>x.kind==='canvas').id;
+  const back=(await call('甲','room.create',{name:'接口',shared:true})).room.id;
+  const areas=[{name:'前端区',roomId:front},{name:'后端区',roomId:back}];
+  await call('甲','project.update',{areas:[areas[0],areas[0]]},400);
+  await call('甲','project.update',{areas});
+  await call('甲','room.delete',{roomId:front},409);
+  await call('甲','agent.update',{name:'甲',worktreeRooms:[front]},409);
+  const initial=(await stateOf(shared)).rooms.length;
+  await call('甲','room.create',{name:'前端界面'});
+  assert.equal((await stateOf(shared)).joint?.length||0,0);
+  await call('甲','room.create',{area:'空',topic:'花厅交互',part:'测试'},400);
+  await call('甲','room.create',{area:'前端区',topic:'花厅交互'},400);
+  const topic='花厅交互';
+  const start=await call('甲','room.create',{topic,part:'渲染',need:'接口',agreement:'共用人物id'});
+  assert.equal(start.roomId,front);
+  await call('甲','room.create',{topic,part:'绘制人物',area:'前端区'});
+  await call('乙','room.create',{area:'后端区',topic,part:'接口',agreement:'不同约定'},409);
+  const joined=await call('乙','room.create',{area:'后端区',topic,part:'接口'});
+  assert.equal(joined.roomId,front);
+  assert.equal(joined.job.members.length,2);
+  assert.equal(joined.job.members[0].need,'接口');
+  assert.equal(joined.job.members[1].area,'后端区');
+  await call('乙','room.create',{topic:'其他',area:'后端区',part:'双开'},409);
+  await call('甲','room.create',{area:'后端区'});
+  const add=async(title,opts={})=>(await call('甲','item.add',{title,text:title,...opts})).item.id;
+  const draft=await add('草稿'), kept=await add('交付',{temporary:false}), reviewed=await add('评审'), task=await add('关联');
+  const marked=await add('批注'), report=await add('成果报告');
+  await call('甲','mark.create',{itemId:marked,roomId:front,text:'保留意见'});
+  await call('甲','agent.report',{title:'完成',itemId:report});
+  await call('甲','item.review',{id:reviewed,verdict:'kept'});
+  await call('甲','agent.task',{to:'乙',title:'检查',text:'检查接口',ref:task});
+  const first=await call('甲','room.finish');
+  assert.equal(first.remaining,1);
+  const cards=async()=>(await stateOf(shared)).rooms.find(x=>x.id===front).items.filter(i=>!i.deleted).map(i=>i.id);
+  assert.ok((await cards()).includes(draft));
+  await call('乙','agent.update',{name:'乙',status:'idle'});
+  const ended=await stateOf(shared);
+  assert.equal(ended.rooms.length,initial);
+  assert.equal(ended.joint.length,0);
+  const ids=await cards();
+  assert.ok(!ids.includes(draft) && [kept,reviewed,task,marked,report].every(i=>ids.includes(i)));
+  await call('甲','item.restore',{id:draft});
+  assert.ok((await cards()).includes(draft));
+  await call('甲','room.create',{topic,part:'复查'});
+  await call('甲','agent.leave');
+  assert.equal((await stateOf(shared)).joint.length,0);
+  await call('乙','project.update',{areas:[]});
+  assert.equal((await stateOf(shared)).rooms.find(x=>x.id===back).name,'接口');
+  console.log('PASS 共享区复用、共同声明、多人收工、保护评审与任务、草稿恢复、还原区名');
+
   // 新动作进动作目录
   const caps = (await api('GET', '/api/capabilities')).j.capabilities.map((c) => c.action);
   for (const must of ['agent.handoff', 'agent.handoffAck', 'agent.checkScope', 'notice.list', 'notice.ack']) assert.ok(caps.includes(must), '缺少动作 ' + must);

@@ -1,5 +1,8 @@
 # agent-studio 仓库导航
 
+进入已有项目先跑 `node agent.mjs enter <项目ID>` 或 `studio_brief({project,entryOnly:true})`。项目须知在 `docs/project-guides/<项目ID>.md`，限 4096 字节，写关键路径、协作边界和调用预算。
+共享项目先查在做的事项，按目标复用 topic，向 room.create 传 area、topic、part、need、agreement，收工调用 room.finish。只浏览传 area。新 Agent 卡默认随事项回收，定稿传 temporary:false。
+
 本地服务：`http://127.0.0.1:8780`（启动：`node server.mjs`；全零依赖 Node >= 18）。
 
 | 你要改什么 | 直接看这里 |
