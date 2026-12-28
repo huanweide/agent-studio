@@ -1,6 +1,6 @@
 ---
 name: agent-studio
-description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共用可视化工作台与学习区。当需要：展示多套可交互方案供对比选型、用拓扑连线+分区展示架构或进度、在学习区贴带公式/SVG 导图的讲义、或让多 Agent 接手同一项目时触发。涵盖：自启动 8780 服务、MCP 11 工具操作协议、画布排版五步流、勾选流程台（无百分比）、红心批注结论与侧边栏打开。
+description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共用可视化工作台与学习区。当需要：展示多套可交互方案供对比选型、用拓扑连线+分区展示架构或进度、发布原生声明式活报告、沉淀带互动小效果的提示词概念图书馆、或让多 Agent 接手同一项目时触发。涵盖：自启动 8780 服务、MCP 17 工具操作协议（含 studio_batch / studio_report / studio_library）、SSE 实时推送、画布排版五步流、勾选流程台（无百分比）、红心批注结论与侧边栏打开。
 ---
 
 # agent工作室 · Agent 使用与侧边栏协同协议
@@ -102,7 +102,7 @@ node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
      ```
 2. MCP 入口优先级：① DSH 原生挂载的 `mcp__agent-studio__*` 工具（cordis.patch.yml 已配置，直接调用）；② 未挂载时走 `node mcp.mjs` 的 stdio JSON-RPC 或 HTTP `POST /api/projects/<pid>/agent`（同一套协议）。
 
-## 2. MCP 13 工具速查
+## 2. MCP 17 工具速查（正本见 `lib/manifest.mjs`）
 
 | 工具 | 作用 |
 |---|---|
@@ -110,11 +110,15 @@ node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
 | `studio_create_project` | 新建项目（默认 `demo: false` 不触发假状态机） |
 | `studio_ui` | 读机器可读屏幕清单（工作区/学习区分区、卡片、连线、批注红心状态、可用动作），**不要靠截图猜界面** |
 | `studio_upload` | 上传本地截图/图片（png/jpg/webp/svg，≤12MB）拿 `/p/<pid>/assets/…` 地址，挂到 `agent.report/agent.ask` 的 `shots:[url]` |
-| `studio_invoke` | 以 Agent 身份执行动作（见第 3 节） |
-| `studio_feedback` | **核心**：一次拿到人保留/否决了哪张、未处理批注线程及可执行中文行动清单 |
+| `studio_invoke` | 以 Agent 身份执行单条动作（见第 3 节；≥2 步优先用 `studio_batch`） |
+| `studio_batch` | ★ **原子批事务（1–60 步）**：一次往返、单次原子落盘、单次 SSE 广播、出错 100% 回滚；支持 `as:"k1"` 与 `"$k1"` 链式引用 |
+| `studio_report` | ★ **原生声明式活报告**（取代裸 HTML 报告）：`list/get/publish/patch/diff/decide/annotate`，内置 11 种交互区块，拍板与批注直连 `studio_feedback` |
+| `studio_library` | ★ **自增长提示词概念图书馆**：`list/get/upsert/mark`，跨项目去重合并、附离线可玩 `demoHtml` 小效果与一键复制标准提示词 |
+| `studio_team` | 双工位任务协作（`list/claim/submit/accept/reject`） |
+| `studio_feedback` | **核心**：一次拿到人保留/否决、未处理批注线程、活报告拍板与批注；支持 `waitSeconds` 事件长连接唤醒（无忙等轮询） |
 | `studio_brief` | 生成给其他 Agent 快速接手的 Markdown 速览（含工作区产出 + 学习区讲义导图） |
 | `studio_open` | 推送导航信号切项目/聚焦卡片（`openView: true` 推全屏独立视图；不乱弹外部浏览器时传 `launchBrowser: false`） |
-| `studio_state` / `studio_export` | 读完整状态 / 导出 `SPEC-OUT` Markdown |
+| `studio_state` / `studio_export` | 读状态（推荐先传 `view="summary"` 省 99% 上下文，可选 `room/atlas/reports/full`） / 导出 `SPEC-OUT` Markdown |
 | `studio_board` | ★ 同 `agent.mjs board` 一条龙：切屏 + 适应全板 + 白板截图 + 标注清单（参数 `project, room?, zone?, maxlen?, noShot?`） |
 
 ## 3. 画布标准五步流（禁止无边乱放坐标）
@@ -195,3 +199,9 @@ node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
 - **协作秩序：工作树 / 越界保护 / 即时对接 / 工作室提醒（v1.5.0 · 2026-12-25）**：动手前先 `agent.update {name, category, worktree:{paths:[...], rooms:[...]}}` 声明分类与工作树（自建的区自动进你的工作树）；**只在自己的工作树里制作**，写到别人的工作区/路径会 `409` 并附 `explain/hint`；归属不确定先 `agent.checkScope {agent?, path?, roomId?}` 自查（自己/无主/对接授权内可写）；要和别人协作就 `agent.handoff {from?, to, note}`——**即时生效、待确认**（对方 `agent.handoffAck {id, accept:true|false}` 确认或退回还原）；任何失败动作都会记一条「工作室提醒」（`studio_state.notices` / `notice.list` / `notice.ack`），照 `hint` 改一次，同一错误别连试两次，连续不过就 `agent.ask {to:"主人"}`。
 - **成果免确认 + 仅主人决断才提醒（v1.4.1 · 2026-12-25）**：成果**不需要待确认**——`item.add` 不再默认 `pending`，`item.review` 只可选 `kept / rejected`（传空撤销），总览/工位卡/侧栏不再有「待确认」；`agent.report` / `agent.ask` 的 `shots` 可选（有就附、没有不强求）。**只有** `agent.ask {to:"主人"}`（owner/human/主人名均可）或评审等你拍板时才亮红点 + 提示音 + 标题 `● (N)` + 侧栏「待决断」+ 协作栏主人卡高亮；普通 Agent 标注/任务静默不响。
 - **工位与产出归属（v1.4.0 · 2026-12-25）**：右侧工位卡与顶栏在场条显示头像+名字+正在做啥（`agent.update` 的 `doing`/`progress`/`roomId`/`itemId`）；每张产出卡与文档落 `author`，`item.review` 记 `reviewBy`/`reviewAt`（谁确认的）。顶栏「产出 N」/侧栏「产出总览」按作者分组，可按类型/确认状态/搜索筛选并定位到卡或文档。Agent 调 `item.add` / `doc.create` 时带 `author`（默认用 actor 名），做完可向主人指明「哪件产出是我做的、谁确认的」。侧栏把工作区+学习区融合为「空间」分段（全部/工作区/学习区）+ 项目脉搏；浏览器验收 `node scripts/studio-ui-test.mjs`。
+- **v2.0.0 极速协作、活报告与提示词概念图书馆（2026-12-28）**：
+  - **批量建卡连线（≥2 步）优先用 `studio_batch`**：一次请求、单次原子落盘、单次 SSE 推送（实测 4.9ms）、任一步报错 100% 全量回滚；支持 `as:"k1"` 与 `"$k1"` 引用前序产出 ID。
+  - **读状态优先传投影参数**：`studio_state {view:"summary"}` 只取极简摘要（实测 76.9KB → 688B，省 99.1% 上下文）；读反馈用 `studio_feedback {waitSeconds, sinceRev}` 走事件驱动唤醒，不再轮询忙等。
+  - **交付结构化报告优先用 `studio_report`**（不再手写裸 HTML 报告）：使用 11 种原生声明式 JSON 区块（`kpi-strip`、`compare-table`、`diff-viewer`、`timeline-flow`、`evidence-grid`、`interactive-chart`、`callout-verdict`、`param-sandbox`、`code-spotlight`、`decision-gate`、`markdown`），支持版本 Diff 与块级拍板/批注直连 `studio_feedback`；`preview` 沙箱卡仅保留给一次性小原型实验。
+  - **自增长提示词概念图书馆（`studio_library`）**：跑完 `/reframe` 或讲解新提示词概念后调用 `studio_library {op:"upsert", items:[...]}`（按中英文/别名跨项目去重合并），有视觉或交互效果时顺手附轻量完全离线的 `demoHtml`（前端使用 `srcdoc` 直渲）；`learn.collect` 也会自动同步沉淀。
+  - **双语与效率交互**：前端采用方案 C 极简现代白（支持深空暗色），顶栏 `EN / 中` 一键双语切换（英文直达 `?lang=en`），`Ctrl+K` 全局命令面板，`Ctrl+Z / Ctrl+Shift+Z` 50 步撤销重做，超过 40 张卡自动开启视口剔除。
