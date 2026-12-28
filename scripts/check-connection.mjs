@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
-const expectedTools=['studio_projects','studio_templates','studio_capabilities','studio_create_project','studio_upload','studio_state','studio_ui','studio_invoke','studio_feedback','studio_brief','studio_open','studio_export','studio_board'];
+const expectedTools=['studio_projects','studio_templates','studio_capabilities','studio_create_project','studio_upload','studio_state','studio_ui','studio_invoke','studio_feedback','studio_brief','studio_open','studio_export','studio_board','studio_team'];
 const uiFiles=['index.html','styles.css','render-md.js','assistant.js','preview-gestures.js','app.js'];
 const identityPath=p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p);
 export function validateUrl(value){

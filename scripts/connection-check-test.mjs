@@ -11,7 +11,7 @@ for(const patch of [{dataDir:path.resolve('other-data')},{uiHash:'old-ui'},{vers
 verifyProject({projects:[{id:'prj-a'}]},'prj-a');
 assert.throws(()=>verifyProject({projects:[{id:'prj-ab'}]},'prj-a'));
 assert.throws(()=>verifyProject({projects:[{id:'prj-a',error:'bad'}]},'prj-a'));
-const tools=['studio_projects','studio_templates','studio_capabilities','studio_create_project','studio_upload','studio_state','studio_ui','studio_invoke','studio_feedback','studio_brief','studio_open','studio_export','studio_board'].map(name=>({name}));
+const tools=['studio_projects','studio_templates','studio_capabilities','studio_create_project','studio_upload','studio_state','studio_ui','studio_invoke','studio_feedback','studio_brief','studio_open','studio_export','studio_board','studio_team'].map(name=>({name}));
 const messages=[{id:1,result:{serverInfo:{name:'agent-studio',version}}},{id:2,result:{tools}},{id:3,result:{content:[{text:JSON.stringify({project:{id:'prj-a'},rooms:[]})}]}}];
 verifyMcp(messages,'prj-a',version);
 assert.throws(()=>verifyMcp(messages,'prj-b',version));

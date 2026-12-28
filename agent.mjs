@@ -2,6 +2,7 @@
 // agent工作室 · 命令行客户端（给 LLM / 终端用）
 // 用法：node agent.mjs <命令> ... ；环境变量 STUDIO_URL 可覆盖服务地址（默认 http://127.0.0.1:8780）
 import fs from 'node:fs';
+import { team, taskRows, formatTeam } from './lib/team.mjs';
 const BASE = process.env.STUDIO_URL || 'http://127.0.0.1:8780';
 const AUTHOR = process.env.STUDIO_AUTHOR || 'CLI';
 
@@ -60,6 +61,15 @@ async function resolveProject(ref) {
   return p;
 }
 
+function printPending(project, state) {
+  const count = (state.tasks || []).filter(t => t.status === 'open').length;
+  if (!count) return;
+  const seat = state.roster?.find(a => a.name === (flags.author || process.env.STUDIO_AUTHOR));
+  console.log(`协作待办 ${count} 条 · ${BASE} · 派单不会自动启动 Agent，执行方需主动查收`);
+  if (seat) console.log(formatTeam({ base: BASE, project: project.id, name: project.name, author: seat.name, tasks: taskRows(state, seat) }));
+  else console.log(`  node agent.mjs team ${project.id} --author=本人工位名`);
+}
+
 function printSummaryState(j, ref) {
   const st = j.state, p = j.project;
   console.log(`══ ${p.name}  [${p.id}]  模板 ${p.template}  rev ${st.meta.rev}`);
@@ -114,6 +124,8 @@ async function main() {
   templates                                列出项目模板（6 个）
   new "名称" --template=review [--desc=…]  新建项目（模板：canvas / review / desk / flow / studio / study）
   state <项目> [--json]                    项目摘要
+  team <项目ID> [list] --author=工位 [--all] [--json]  收件箱与复核队列（不会启动 Agent）
+  team <项目ID> claim|submit|accept|reject <任务ID> --author=工位 --text=说明 [--ref=卡片ID]
   ui <项目> [--json]                       机器可读屏幕清单（活动工作区 / 相机 / 选中 / 可用控件）
   caps [--json]                            能力目录（全部动作 + 参数）
   canvas <项目> [工作区]                   画布摘要（卡片坐标 / 连线 / 批注）
@@ -213,11 +225,16 @@ async function main() {
     console.log(`已创建项目「${j.project.name}」 id=${j.project.id} 模板=${j.project.template} 工作区=${j.state.rooms.map((r) => r.name).join('、')}`);
     return;
   }
+  if (cmd === 'team') {
+    const result = await team({ base: BASE, args: positionals, flags, author: flags.author || process.env.STUDIO_AUTHOR, getJson, postJson });
+    return console.log(flags.json ? JSON.stringify(result, null, 2) : formatTeam(result));
+  }
   if (cmd === 'state') {
     const p = await resolveProject(positionals[0]);
     const j = await getJson(`/api/projects/${p.id}/state`);
     if (flags.json) return console.log(JSON.stringify(j, null, 2));
     printSummaryState(j, positionals[0]);
+    printPending(p, j.state);
     return;
   }
   if (cmd === 'ui') {
@@ -353,6 +370,8 @@ async function main() {
     const t = await r.text();
     if (!r.ok) die('获取速览失败 HTTP ' + r.status);
     console.log(t);
+    try { printPending(p, (await getJson(`/api/projects/${p.id}/state`)).state); }
+    catch (err) { console.error('未能核对协作待办：' + err.message); }
     return;
   }
   if (cmd === 'open') {

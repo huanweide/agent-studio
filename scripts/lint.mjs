@@ -180,5 +180,115 @@ const missBoard = boardMarkers.filter((m) => !skillMd.includes(m));
 if (missBoard.length === 0) ok('看板默认协议写入 SKILL.md', '只发白板图+标注 · 自己开侧边栏 · 等确认');
 else fail('看板默认协议写入 SKILL.md', '缺标记: ' + missBoard.join(', '));
 
+// 7. 默认真实渲染门禁（2026-12-28 固化：默认 lint 必须真渲染，绝不只做静态语法检查）
+import vm from 'node:vm';
+import os from 'node:os';
+import { createRequire } from 'node:module';
+const requireCjs = createRequire(import.meta.url);
+
+// 7a. 离线公式渲染引擎单测（防嵌套 \sqrt / \circ / 希腊下标漏网）
+try {
+  const mdCode = fs.readFileSync(path.join(ROOT, 'public', 'render-md.js'), 'utf8');
+  const ctx = { window: {}, globalThis: {} };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(mdCode, ctx);
+  const tex = ctx.window.StudioMath?.texToHtml || ctx.window.StudioMD?.texToHtml;
+  const stripTags = (s) => s.replace(/<[^>]+>/g, '');
+  const cases = [
+    ['\\sqrt{\\dot{x}^2+\\dot{y}^2}', (h) => !stripTags(h).includes('sqrt') && h.includes('√') && h.includes('m-dot')],
+    ['30^\\circ=\\frac{\\pi}{6}', (h) => !stripTags(h).includes('circ') && h.includes('°') && h.includes('m-frac')],
+    ['a_\\tau=R\\alpha', (h) => !stripTags(h).includes('_') && h.includes('<sub>τ</sub>')],
+    ['\\vec{a}_C=2\\vec{\\omega}_e\\times\\vec{v}_r', (h) => !stripTags(h).includes('vec') && h.includes('m-vec') && h.includes('×')],
+  ];
+  const badCases = [];
+  for (const [src, check] of cases) {
+    const out = tex(src);
+    if (!check(out)) badCases.push(`${src} => ${out}`);
+  }
+  if (badCases.length === 0) ok('离线公式渲染单测', `${cases.length} 组易漏表达式全部精准渲染`);
+  else fail('离线公式渲染单测', badCases.join(' | '));
+} catch (e) {
+  fail('离线公式渲染单测', e.message);
+}
+
+// 7b. 真实无头浏览器渲染检查（默认必跑；传 --no-render 才跳过）
+if (!process.argv.includes('--no-render')) {
+  const urlArgIdx = process.argv.indexOf('--url');
+  const targetUrl = (urlArgIdx >= 0 && process.argv[urlArgIdx + 1])
+    ? process.argv[urlArgIdx + 1]
+    : (process.env.LINT_URL || 'http://127.0.0.1:8780/#p=prj-j1h4&r=rm_z5aday');
+  let alive = false;
+  try {
+    const hr = await fetch('http://127.0.0.1:8780/api/health', { signal: AbortSignal.timeout(2000) });
+    alive = hr.ok;
+  } catch { alive = false; }
+
+  if (!alive) {
+    fail('真实浏览器渲染门禁', '本地 8780 服务未启动，无法完成默认渲染验证（启动 node server.mjs 后重跑）');
+  } else {
+    let browser;
+    try {
+      const candidates = [process.env.PLAYWRIGHT_PATH, 'playwright-core', path.join(os.homedir(), 'node_modules', 'playwright-core', 'index.js')].filter(Boolean);
+      let pw = null;
+      for (const c of candidates) { try { pw = requireCjs(c); break; } catch { /* next */ } }
+      if (!pw) throw new Error('找不到 playwright-core');
+      const edgeCandidates = [
+        process.env.BROWSER_PATH,
+        'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+        'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+        'C:/Program Files/Google/Chrome/Application/chrome.exe',
+      ].filter(Boolean);
+      const executablePath = edgeCandidates.find((p) => fs.existsSync(p));
+      browser = await pw.chromium.launch({ executablePath, headless: true });
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const errs = [];
+      page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+      page.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
+      await page.goto(targetUrl, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(800);
+
+      const report = await page.evaluate(() => {
+        const cards = [...document.querySelectorAll('.card[data-id]')];
+        const emptyCards = cards.filter((c) => c.innerText.trim().length < 2 && !c.querySelector('img,iframe,svg')).length;
+        const mbTexts = [...document.querySelectorAll('.mbn-txt, .pill-title, .pill-sub, .note-head, .note-text, .edge-lbl text')].map((el) => el.textContent || '');
+        const leaks = mbTexts.filter((t) => /\$|\\|`|(?:\*\*)|sqrt\{|frac\{|vec\{|dot\{|\bcirc\b/.test(t));
+        const badImgs = [...document.querySelectorAll('.mbn-img, .note-thumb img, .svg-stage img, .dr-gallery img')]
+          .filter((im) => !im.complete || im.naturalWidth === 0)
+          .map((im) => im.getAttribute('src'));
+        const clipped = [];
+        for (const c of document.querySelectorAll('.mb-card')) {
+          const st = c.querySelector('.mb-stage');
+          if (!st) continue;
+          const sr = st.getBoundingClientRect();
+          const hits = [...c.querySelectorAll('.mbn')].filter((n) => {
+            const r = n.getBoundingClientRect();
+            return r.right > sr.right + 1.5 || r.left < sr.left - 1.5 || r.bottom > sr.bottom + 1.5 || r.top < sr.top - 1.5;
+          });
+          if (hits.length) clipped.push(`${c.querySelector('.pv-title')?.textContent || c.dataset.id}(${hits.length}节点越界)`);
+        }
+        return { cardCount: cards.length, mbnCount: mbTexts.length, mathCount: document.querySelectorAll('.mb-math').length, emptyCards, leaks: leaks.slice(0, 5), leakCount: leaks.length, badImgs, clipped };
+      });
+      await browser.close();
+
+      const problems = [];
+      if (errs.length) problems.push(`控制台报错: ${errs.join('; ')}`);
+      if (report.cardCount === 0) problems.push('画布渲染卡片数为 0');
+      if (report.emptyCards > 0) problems.push(`空卡片 ${report.emptyCards} 张`);
+      if (report.leakCount > 0) problems.push(`未渲染公式/语法 ${report.leakCount} 处: ${report.leaks.join(' | ')}`);
+      if (report.badImgs.length > 0) problems.push(`失效图片: ${report.badImgs.join(', ')}`);
+      if (report.clipped.length > 0) problems.push(`节点裁切越界: ${report.clipped.join(', ')}`);
+
+      if (problems.length === 0) {
+        ok('真实浏览器渲染门禁', `${report.cardCount} 卡 / ${report.mbnCount} 节点 / ${report.mathCount} 公式 / 0 报错 / 0 泄漏 / 0 裁切`);
+      } else {
+        fail('真实浏览器渲染门禁', problems.join('；'));
+      }
+    } catch (e) {
+      if (browser) await browser.close().catch(() => {});
+      fail('真实浏览器渲染门禁', e.message);
+    }
+  }
+}
+
 console.log(`\nLint 完成: ${passed} 通过, ${failed} 失败`);
 process.exit(failed > 0 ? 1 : 0);

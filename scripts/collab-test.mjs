@@ -172,7 +172,7 @@ try {
   // 共享提醒发给两位
   r = await act(pid, '乙', 'notice.list', {});
   const shareNotice = r.j.result.notices.find((n) => n.kind === 'share');
-  assert.ok(shareNotice, '共享代码块应发工作室提醒'); assert.match(shareNotice.hint, /agent\.msg/);
+  assert.ok(shareNotice, '共享代码块应发工作室提醒'); assert.match(shareNotice.hint, /说清各自改哪段|留言|agent\.msg/);
   r = await act(pid, '甲', 'notice.list', {});
   assert.ok(r.j.result.notices.some((n) => n.kind === 'share'), '另一方也收到共享提醒');
   // 卡片下通讯：乙 → 甲，ref=代码块 id

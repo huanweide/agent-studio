@@ -133,7 +133,7 @@ Instead of trapping artifacts inside a scrolling chat thread, `agent-studio` sto
 |---|---|---|
 | **Runtime footprint** | `0` npm dependencies | Pure Node.js 18+ HTTP server + vanilla JS/CSS + offline Markdown/math renderer |
 | **Action bus** | `44` unified actions | Canvas (`note`/`image`/`preview`/`svg`), labeled edges, zones, DAG layout, docs, checklists |
-| **MCP & CLI** | `12` MCP tools · `19` CLI commands | Machine-readable `studio_ui`, `studio_feedback`, `studio_brief`, `studio_board` (one-command board screenshot + digest), plus `board`/`bg`/`doctor`/`metrics` CLI |
+| **MCP & CLI** | `14` MCP tools · team CLI | Machine-readable `studio_ui`, `studio_feedback`, `studio_brief`, `studio_board` (one-command board screenshot + digest), plus `board`/`bg`/`doctor`/`metrics` CLI |
 | **Human guardrails** | `403` / `423` + CSP `sandbox` | Agents cannot resolve marks (`403`) or edit locked docs (`423`); previews run with `sandbox allow-scripts` |
 | **Observability & CI** | `/api/metrics` + GitHub Actions | Tracks p50/p95 latency, human/agent ratio & error log; PRs run `lint` + `verify:ci` |
 | **Built-in LLM weights** | ❌ Not included | Connects to your existing MCP/CLI agents (Antigravity, Claude Code, Codex, Cursor) |
@@ -221,7 +221,7 @@ Agent (MCP / CLI)           ── POST /agent  ──┘       │             
 Human clicks and agent tool calls converge on `invoke()` (`server.mjs`), updating disk state atomically while pushing live updates to the browser and recording latency/error telemetry under `/api/metrics`.
 
 <details>
-<summary>Expand: Repository layout &amp; all 12 MCP tools</summary>
+<summary>Expand: Repository layout &amp; all 14 MCP tools</summary>
 
 ```text
 agent-studio/
@@ -236,7 +236,7 @@ agent-studio/
 └── scripts/                    # art.mjs, seed-demo.mjs, lint.mjs, verify.mjs, build-release.ps1
 ```
 
-**11 MCP tools**: `studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export`.
+**14 MCP tools**: `studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export` · `studio_board` · `studio_upload` · `studio_team`.
 
 </details>
 

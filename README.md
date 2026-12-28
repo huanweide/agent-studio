@@ -133,7 +133,7 @@
 |---|---|---|
 | **运行时依赖** | `0` 个 npm 第三方包 | 纯 Node.js 18+ 原生 HTTP + 原生浏览器 JS/CSS（含离线公式与 Markdown 渲染器） |
 | **统一动作总线** | `73` 个标准动作 | 覆盖画布卡片（`note`/`image`/`preview`/`svg`）、带标连线、自动分区、拓扑排版、文档与勾选清单、画布背景图/动图（`project.background`） |
-| **MCP 与 CLI** | `13` 个 MCP 工具 · `19` 条 CLI 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`/`studio_board`，CLI 自带 `doctor` 与 `metrics`、`board`（一键白板截图+标注清单）、`bg`（画布背景） |
+| **MCP 与 CLI** | `14` 个 MCP 工具 · CLI 含 team 命令 | 含 `studio_ui`/`studio_feedback`/`studio_brief`/`studio_open`/`studio_board`，CLI 自带 `doctor` 与 `metrics`、`board`（一键白板截图+标注清单）、`bg`（画布背景） |
 | **权限与隔离** | **Agent 全权限（v1.2.0）** + `423` 锁文档硬门禁 + CSP 沙箱 | 原先「仅人」的动作对 Agent 全面开放（`mark.resolve`/`mark.reopen`、`doc.setStatus`、`room.delete`、`review.*`、`flow.start/pause/resume/reset`、`item.delete` 直接软删）；Agent 可删自己（`agent.leave` 不传 id）、可新增（`agent.update add:true`）、可代替人类操作（事件按 `actor=agent` 记账）；锁定的文档写入仍 `423`；`preview` 走 `sandbox allow-scripts` |
 | **工位与产出归属（v1.4.1）** | 顶栏头像即名字+正在做啥 · 右侧工位卡显示进度/所在卡/产出数 · 产出总览面板（按作者分组、类型/标记/搜索筛选、定位） | 每张卡与文档都带作者署名（`author`），保留/不行可选标记并记录 `reviewBy`；**成果不需要待确认**（无 pending），截图有就附、没有不强求；**只有 `agent.ask {to:"主人"}` 请主人决断时才亮红点+提示音**（标题 ●、侧栏「待决断」计数、协作栏高亮卡），普通标注/任务不打扰；侧栏「空间」分段筛选 + 项目脉搏（产出/待决断/批注/开工） |
 | **架构图谱（v1.6.0）** | 顶栏「图谱」三栏脑图 + 点开详情 | 四类内置卡片：`feature` 功能 / `code` 代码块（`path:lines` + 代码片段）/ `mock` 可交互 HTML 构想 / `result` 实拍对照（构想图 vs 实际产品截图）；表面只露短字段与缩略图，点开才看细节；`atlas.link` 连线，同卡被 ≥2 人牵到 → 自动共享点提醒 + `agent.msg` 对齐各自改哪段 |
@@ -222,12 +222,12 @@ Agent（MCP / CLI）  ── POST /agent  ──┘       │                   
 人的点击与 Agent 的工具调用最终汇聚到 `invoke()`（`server.mjs`），原子落盘并实时同步到浏览器前端；HTTP 耗时、错误与人机动作比实时汇总至 `/api/metrics` 与 `studio-data/metrics-errors.jsonl`。
 
 <details>
-<summary>展开查看：仓库目录结构 &amp; 13 个 MCP 工具清单</summary>
+<summary>展开查看：仓库目录结构 &amp; 14 个 MCP 工具清单</summary>
 
 ```text
 agent-studio/
 ├── server.mjs                  # HTTP 服务、invoke() 动作总线、拓扑排版、/api/metrics 遥测
-├── mcp.mjs                     # MCP stdio JSON-RPC 服务（13 个工具）
+├── mcp.mjs                     # MCP stdio JSON-RPC 服务（14 个工具）
 ├── agent.mjs                   # CLI 客户端（19 条命令，含 doctor / metrics / board / bg）
 ├── lib/                        # store.mjs、templates.mjs（6 模板）、capabilities.mjs（44 动作）
 ├── public/                     # index.html、styles.css、render-md.js（离线渲染）、app.js
@@ -237,7 +237,7 @@ agent-studio/
 └── scripts/                    # art.mjs、seed-demo.mjs、lint.mjs、verify.mjs、build-release.ps1、board.mjs、lint-board.mjs
 ```
 
-**13 个 MCP 工具**：`studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_upload` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export` · `studio_board`。
+**14 个 MCP 工具**：`studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_upload` · `studio_state` · `studio_ui` · `studio_invoke` · `studio_feedback` · `studio_brief` · `studio_open` · `studio_export` · `studio_board` · `studio_team`。
 
 </details>
 
@@ -269,3 +269,14 @@ agent-studio/
 ## 桌面评审
 
 [Windows 安装、MCP 配置、原会话评审与验收](DESKTOP.md) · 侧栏 8793。原服务 8780 保持独立。
+
+## 多个 Agent 如何共创
+
+先在同一服务及项目登记工位，主工作室默认 8780。派单方通过 `agent.task` 指向具体工位和卡片，再由支持调度的客户端启动执行者。共享项目 ID、房间 ID、工位名及任务 ID。登记任务不会自动唤起其他模型。
+
+1. 执行方用 `node agent.mjs team 项目ID --author=工位名` 核对地址和任务。
+2. 执行方用 `team 项目ID claim 任务ID --author=工位名` 认领。交付时改用 `submit` 并附 `--text=证据`。
+3. 派单方用 `accept` 或 `reject` 并附复核结论。退回后沿用原单重交。加 `--all` 可查已结案任务。
+4. MCP 客户端重连后调用 `studio_team`，传 project、author、op、taskId、text。网页右侧展开「Agent 间沟通与记录」查看证据和关联卡。
+
+工位名用于协作分工，不能用来认证身份。认领标记基于近期消息，历史消息轮换后以任务与复核记录为准。

@@ -33,7 +33,7 @@ window.createAssistant=function({panel,open,context,api,act,poll,review,draft,cl
       <p>本机 MCP · studio-desktop<br>提交后等待客户端领取。批准前仅讨论，批准后原会话可执行。不会自动唤醒外部客户端。</p>
       <button type="submit" id="save-settings">保存设置</button>
     </form></dialog>`;
-  open.textContent='工作助手';
+  open.textContent='助手';
   const $=id=>panel.querySelector('#'+id);
   const feed=$('cp-feed'),input=$('cp-input'),send=$('cp-send'),mode=$('mode'),prefs=$('preferences'),form=prefs.querySelector('form');
   const defaults={model:'deepseek-chat',depth:'4',confirm:true,shortcut:'enter'};
@@ -51,11 +51,11 @@ window.createAssistant=function({panel,open,context,api,act,poll,review,draft,cl
     const el=document.createElement(tag);el.textContent=text;feed.append(el);return el;
   }
   function layout(){
-    const show=visible&&(localStorage.getItem('assistant-open')??String(innerWidth>=1050))==='true';
+    const show=visible&&(localStorage.getItem('assistant-open-v2')??'false')==='true';
     document.documentElement.classList.toggle('assistant-open',show);
     panel.hidden=open.hidden=!visible;
   }
-  function toggle(value){localStorage.setItem('assistant-open',value);layout();requestAnimationFrame(resize)}
+  function toggle(value){localStorage.setItem('assistant-open-v2',value);layout();requestAnimationFrame(resize)}
   open.onclick=()=>toggle(true);$('cp-hide').onclick=()=>toggle(false);
   panel.onkeydown=e=>e.stopPropagation();
   $('settings').onclick=async()=>{

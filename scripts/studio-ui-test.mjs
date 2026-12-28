@@ -119,13 +119,17 @@ try {
   assert.ok(doingStrip.some((t) => t.includes('按钮回执')), '在场条应显示正在做啥');
   assert.deepEqual((await page.locator('#agent-strip .avatar').allTextContents()).sort(), ['砖', '漓'].sort(), '.avatar 仍只放 glyph');
 
-  // 2) 右侧工位卡：名字/doing/进度/产出数
+  // 2) 右侧工位卡：默认左右侧栏均收起，验证默认态后再点开验证工位与架构融合
+  assert.ok(await page.evaluate(() => document.body.classList.contains('panel-closed') && document.body.classList.contains('rail-closed')), '默认打开左右侧栏均收起');
+  await page.click('#btn-open-panel');
+  await page.click('#ar-open');
+  await page.waitForSelector('#agent-rail .ar-station');
   assert.equal(await page.locator('#agent-rail .ar-station').count(), 2, '右栏应有 2 张工位卡');
   const qzCard = page.locator('#agent-rail .ar-station').filter({ hasText: '青砖' });
   assert.ok((await qzCard.locator('.ar-doing-box').first().textContent()).includes('按钮回执'), '工位卡显示正在做');
   assert.ok((await qzCard.locator('.ar-st-prog, .ar-prog').textContent()).includes('72%'), '工位卡显示进度 72%');
-  assert.ok((await qzCard.locator('.ar-tags').textContent()).includes('产出 ×2'), '青砖产出数应为 2');
-  assert.ok((await qzCard.locator('.ar-tags').textContent()).includes('报告'), '青砖应有报告标签');
+  assert.ok((await qzCard.locator('.ar-tags').textContent()).includes('产出 2'), '青砖产出数应为 2');
+  assert.ok((await qzCard.locator('.ar-acts').textContent()).includes('详情'), '工位卡显示精简主按钮');
   // 请你确认：普通 Agent 标注卡显示双方头像 + 名字
   const ask = page.locator('#agent-rail .ar-ask:not(.owner)').filter({ hasText: '青砖' }).first();
   assert.ok((await ask.textContent()).includes('青砖') && (await ask.textContent()).includes('千漓'), '请你确认卡显示双方名字');
@@ -136,7 +140,7 @@ try {
   assert.equal((await page.locator('#owner-dot').textContent()).trim(), '1', '红点数字应有 1 件待决断');
   assert.ok((await page.title()).startsWith('● (1) '), '有决断时标题应带红点前缀，实际=' + (await page.title()));
   const pulseCell2 = page.locator('#sb-pulse .pl-cell').nth(1);
-  assert.ok((await pulseCell2.textContent()).includes('待决断'), '脉搏第二格应为待决断');
+  assert.ok((await pulseCell2.textContent()).includes('待抉择'), '脉搏第二格应为待抉择');
   assert.ok((await pulseCell2.textContent()).includes('1'), '待决断数应为 1');
   assert.equal(await page.locator('#agent-rail .ar-ask.owner').count(), 1, '应显示 1 张主人决断卡');
   const ownerTxt = await page.locator('#agent-rail .ar-ask.owner').first().textContent();
@@ -164,7 +168,7 @@ try {
   await page.waitForFunction(() => (document.getElementById('owner-dot')?.textContent || '').trim() === '1', null, { timeout: 6000 });
 
   // 4) 侧栏融合：项目脉搏 + 空间分段
-  assert.equal(await page.locator('#sb-pulse .pl-cell').count(), 4, '项目脉搏 4 格');
+  assert.equal(await page.locator('#sb-pulse .pl-cell').count(), 3, '项目脉搏 3 格（产出/待抉择/开工）');
   assert.equal((await page.locator('#sb-pulse .pl-cell').first().locator('b').textContent()).trim(), '6', '产出数应为 6（模板说明 1 + 4 卡 + 1 文档）');
   assert.equal(await page.locator('#space-tabs .lp-tab').count(), 3, '空间分段 3 个（全部/工作区/学习区）');
   assert.ok((await page.locator('#room-list-work .lp-item .lt-tag').first().textContent()).trim().length > 0, '空间行带类型标签');
@@ -234,8 +238,7 @@ try {
   await page.locator('#agent-rail .ar-station .ar-av').filter({ hasText: '砖' }).click();
   await page.waitForSelector('#agent-rail .ar-rep-head');
   assert.ok((await page.locator('#agent-rail .ar-rep-title').textContent()).includes('城镇按钮回执已交'), '报告标题');
-  assert.ok((await page.locator('#agent-rail .ar-stats').textContent()).includes('2'), '统计里有 2 件产出');
-  assert.equal(await page.locator('#agent-rail .out-rail .out-row').count(), 2, '报告页列出该 Agent 的 2 件产出');
+  assert.ok((await page.locator('#agent-rail .rr-qual').textContent()).trim().length > 0, '工位详情显示定性结论');
   assert.ok((await page.locator('#agent-rail .out-rail').textContent()).includes('按钮回执 v3'), '归属产出标题');
   await page.locator('#agent-rail [data-ar-back]').click();
 

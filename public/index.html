@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent工作室</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231D1A15'/%3E%3Ccircle cx='8.5' cy='8.5' r='3' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3Ccircle cx='15.5' cy='15.5' r='3' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3Cpath d='M10.6 10.6l2.8 2.8' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E">
+<title>agent studio</title>
+<link rel="icon" type="image/jpeg" href="/brand/logo.jpg">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body class="mode-canvas">
 
 <aside id="sidebar">
   <div class="sb-head">
-    <span class="sb-logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="8" r="3.6"/><circle cx="16" cy="16" r="3.6"/><path d="M10.6 10.6l2.8 2.8"/></svg>
+    <span class="sb-logo brand-logo-img" aria-hidden="true" title="agent studio">
+      <img src="/brand/logo.jpg" alt="agent studio">
     </span>
-    <div class="sb-title"><b>agent工作室</b><span>项目 · 空间 · 产出</span></div>
+    <div class="sb-title"><b>agent studio</b></div>
     <button id="btn-collapse" class="ghost-ic" title="收起侧栏">‹</button>
   </div>
   <div class="sb-scroll">
@@ -31,11 +31,11 @@
         <button class="lp-tab" data-space="learn" role="tab">学习区</button>
       </div>
       <div class="lp-group" data-group="work">
-        <div class="lp-sub"><span>工作台</span><em>产出 · 规格 · 流程</em></div>
+        <div class="lp-sub" title="工作产出、规格文档与流程"><span>工作台</span></div>
         <div id="room-list-work"></div>
       </div>
       <div class="lp-group" data-group="learn">
-        <div class="lp-sub learn"><span>学习角</span><em>导图 · 讲义 · 沉淀</em></div>
+        <div class="lp-sub learn" title="思维导图、讲义与沉淀"><span>学习角</span></div>
         <div id="room-list-learn"></div>
       </div>
       <button class="hidden" id="btn-new-work-room" aria-hidden="true" tabindex="-1"></button>
@@ -44,13 +44,16 @@
     <div id="room-panel"></div>
   </div>
   <div class="sb-foot">
-    <button class="lp-link" id="btn-brief" title="复制给其他 Agent 快速接手的项目速览">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-      Agent 速览
+    <button class="lp-link" id="btn-owner-av" title="点击切换我的头像" aria-label="切换我的头像">
+      <img id="sb-owner-img" class="sb-owner-img" src="/avatars/09.png" alt="我的头像">
     </button>
-    <button class="lp-link" id="btn-export">
+    <button class="lp-link" id="btn-brief" title="统一交接单：新 Agent 进来默认读这一份（含增量、分工、交接便签与 GitHub MCP/Skill 安装指引）">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+      交接速览
+    </button>
+    <button class="lp-link" id="btn-export" title="默认导出为思维导图交接文档（Markdown）">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
-      导出
+      导出导图
     </button>
     <button class="lp-link" id="btn-help">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 015 .9c0 1.6-2.5 2-2.5 3.6M12 17.2v.2"/></svg>
@@ -59,7 +62,7 @@
   </div>
 </aside>
 <div id="sb-backdrop"></div>
-<button id="btn-open-panel" class="float" title="展开侧栏">项目</button>
+<button id="btn-open-panel" class="float" title="展开项目与空间（绿标为本项目产出数）">项目<span id="open-panel-out-dot" class="out-green-dot hidden"></span></button>
 
 <main id="main">
   <header id="topbar">
@@ -71,10 +74,11 @@
       </button>
     </div>
     <div class="tb-right">
-      <button id="btn-atlas" class="tb-pill" title="架构图谱：谁在做什么 · 改哪些代码块 · 前端构想 · 实拍对照（点开卡片才看细节）">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5.5" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="19" cy="18.5" r="2.2"/><path d="M7.2 11.2l9.6-4.8M7.2 12h9.6M7.2 12.8l9.6 4.8"/></svg>
-        <span>图谱</span><b id="btn-atlas-n"></b>
+      <button id="btn-mindmap" class="tb-pill mm-pill" title="思维导图查看器：大字号、高对比度、滚轮向中心缩放、一键展开收起">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5.5" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="19" cy="18.5" r="2.2"/><path d="M7.2 11.2l9.6-4.8M7.2 12h9.6M7.2 12.8l9.6 4.8"/></svg>
+        <span>思维导图</span>
       </button>
+      <button id="btn-theme" class="tb-pill theme-pill" title="切换深空黑青 / 暖纸浅色风格" aria-label="切换主题">🌙</button>
       <button id="btn-outputs" class="tb-pill" title="产出总览：谁做了什么，一眼看清">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="7" height="7" rx="1.6"/><rect x="13.5" y="4" width="7" height="7" rx="1.6"/><rect x="3.5" y="13" width="7" height="7" rx="1.6"/><path d="M14 16.5h6M17 13.5v6"/></svg>
         <span>产出</span><b id="btn-outputs-n"></b>
@@ -121,13 +125,15 @@
 
 <aside id="agent-rail" aria-label="协作 Agent 栏">
   <header class="ar-head">
-    <b>协作 Agent</b>
+    <b>工位</b>
     <span id="ar-count" class="ar-count"></span>
-    <button id="ar-collapse" class="ghost-ic" title="收起协作栏">›</button>
+    <button id="ar-open-helper" class="ar-head-btn" title="打开助手（整理 / 清理 / 总结成导图 / 派活）">助手</button>
+    <button id="btn-atlas" class="ar-head-btn" title="查看工位分工与共享冲突">分工<span id="btn-atlas-n" class="ar-head-n"></span></button>
+    <button id="ar-collapse" class="ghost-ic" title="收起工位栏">›</button>
   </header>
   <div id="ar-body" class="ar-body"></div>
 </aside>
-<button id="ar-open" class="float" title="展开协作 Agent 栏">协作<span id="owner-dot" class="owner-dot hidden"></span></button>
+<button id="ar-open" class="float" title="展开工位栏">工位<span id="owner-dot" class="owner-dot hidden"></span></button>
 
 <div id="popover" class="float hidden"></div>
 <div id="ctx-menu" class="float hidden"></div>
@@ -135,7 +141,7 @@
 <div id="agent-pop" class="float hidden"></div>
 <div id="drawer" class="float hidden"></div>
 <div id="modal" class="overlay hidden"><div class="dialog float"><button id="modal-x" class="ghost-ic dialog-x" title="关闭">×</button><div id="modal-body"></div></div></div>
-<div id="lightbox" class="overlay hidden"><img id="lb-img" alt=""><div id="lb-cap"></div></div>
+<div id="lightbox" class="overlay hidden" role="dialog" aria-label="图片预览"><button id="lb-close" type="button" title="关闭（Esc）" aria-label="关闭大图">× 关闭</button><button id="lb-prev" type="button" class="lb-nav hidden" title="上一张（←）" aria-label="上一张">‹</button><img id="lb-img" alt=""><button id="lb-next" type="button" class="lb-nav hidden" title="下一张（→）" aria-label="下一张">›</button><div id="lb-cap"></div><div class="lb-hint">点击空白处或按 Esc 退出</div></div>
 <div id="outputs-panel" class="overlay hidden" role="dialog" aria-label="产出总览">
   <div class="out-shell float">
     <header class="out-head">
@@ -177,6 +183,29 @@
         <div id="atlas-cols" class="atlas-cols"></div>
       </div>
       <aside id="atlas-side" class="atlas-side" aria-label="图谱详情"></aside>
+    </div>
+  </div>
+</div>
+<div id="mindmap-panel" class="overlay hidden" role="dialog" aria-label="思维导图查看器">
+  <div class="mm-shell float">
+    <header class="mm-head">
+      <div class="mm-ht"><b>思维导图</b><span id="mm-sub" class="mm-sub"></span></div>
+      <div class="mm-tools">
+        <button id="mm-expand" class="mm-btn" title="展开全部分支">全部展开</button>
+        <button id="mm-collapse" class="mm-btn" title="只留一级主干">收起分支</button>
+        <span class="mm-sep"></span>
+        <button id="mm-zout" class="mm-btn" title="缩小">−</button>
+        <span id="mm-zval" class="mm-zval">100%</span>
+        <button id="mm-zin" class="mm-btn" title="放大">＋</button>
+        <button id="mm-zfit" class="mm-btn" title="一屏完整适应">适应一屏</button>
+      </div>
+      <button id="mm-close" class="ghost-ic" title="关闭">×</button>
+    </header>
+    <div id="mm-stage" class="mm-stage">
+      <div id="mm-canvas" class="mm-canvas">
+        <svg id="mm-links" class="mm-links" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div id="mm-nodes" class="mm-nodes"></div>
+      </div>
     </div>
   </div>
 </div>

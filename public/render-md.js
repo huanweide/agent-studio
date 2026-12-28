@@ -25,7 +25,7 @@
     to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐', leftrightarrow: '↔', mapsto: '↦',
     in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', cup: '∪', cap: '∩', forall: '∀', exists: '∃',
     ldots: '…', cdots: '⋯', vdots: '⋮', ddots: '⋱', therefore: '∴', because: '∵',
-    angle: '∠', perp: '⊥', parallel: '∥', degree: '°', prime: '′',
+    angle: '∠', perp: '⊥', parallel: '∥', degree: '°', circ: '°', prime: '′',
   };
 
   function readBraced(str, idx) {
@@ -66,22 +66,44 @@
     };
     s = replaceFrac(s);
 
-    // Handle \sqrt{x}
-    s = s.replace(/\\sqrt\{([^{}]+)\}/g, (_, a) => `<span class="m-sqrt">√<span class="m-rad">${texToHtmlInner(a)}</span></span>`);
+    // Handle \sqrt{x} iteratively (supports nested braces like \sqrt{\dot{x}^2+\dot{y}^2})
+    const replaceSqrt = (input) => {
+      let out = '', i = 0;
+      while (i < input.length) {
+        if (input.startsWith('\\sqrt', i) && (input[i + 5] === '{' || input[i + 5] === ' ')) {
+          let j = i + 5;
+          while (input[j] === ' ') j++;
+          const rad = readBraced(input, j);
+          if (rad) {
+            out += `<span class="m-sqrt">√<span class="m-rad">${texToHtmlInner(rad.content)}</span></span>`;
+            i = rad.end;
+            continue;
+          }
+        }
+        out += input[i++];
+      }
+      return out;
+    };
+    s = replaceSqrt(s);
     // Handle \text{...}, \mathrm{...}, \mathbf{...}, \hat{x}, \bar{x}
     s = s.replace(/\\(?:text|mathrm)\{([^{}]+)\}/g, (_, a) => `<span class="m-rm">${esc(a)}</span>`);
     s = s.replace(/\\mathbf\{([^{}]+)\}/g, (_, a) => `<b class="m-bf">${esc(a)}</b>`);
+    // Handle \vec{x}, \dot{x}, \ddot{x}, \hat{x}, \bar{x}
+    s = s.replace(/\\vec\{([^{}]+)\}/g, (_, a) => `<span class="m-vec">${texToHtmlInner(a)}</span>`);
+    s = s.replace(/\\ddot\{([^{}]+)\}/g, (_, a) => `<span class="m-ddot">${texToHtmlInner(a)}</span>`);
+    s = s.replace(/\\dot\{([^{}]+)\}/g, (_, a) => `<span class="m-dot">${texToHtmlInner(a)}</span>`);
     s = s.replace(/\\(?:hat|bar)\{([^{}]+)\}/g, (_, a) => `<span class="m-over">${texToHtmlInner(a)}</span>`);
+    s = s.replace(/\\\|/g, '|');
     s = s.replace(/\\left([(\[{|])/g, '$1').replace(/\\right([)\]}|])/g, '$1');
     s = s.replace(/\\(log|ln|sin|cos|tan|exp|max|min|lim|arg|Pr|Var|Cov)\b/g, '<span class="m-rm">$1</span>');
     s = s.replace(/\\([A-Za-z]+)/g, (m, cmd) => (GREEK[cmd] ? GREEK[cmd] : esc(cmd)));
     s = s.replace(/\\[,;:! ]/g, ' ');
 
-    // Subscripts and superscripts (braced or single char)
+    // Subscripts and superscripts (braced or single char incl. greek)
     s = s.replace(/\^\{([^{}]+)\}/g, (_, a) => `<sup>${a}</sup>`);
     s = s.replace(/_\{([^{}]+)\}/g, (_, a) => `<sub>${a}</sub>`);
-    s = s.replace(/\^([A-Za-z0-9′*+-])/g, '<sup>$1</sup>');
-    s = s.replace(/_([A-Za-z0-9])/g, '<sub>$1</sub>');
+    s = s.replace(/\^([A-Za-z0-9′*+\-α-ωΑ-Ω°])/g, '<sup>$1</sup>');
+    s = s.replace(/_([A-Za-z0-9α-ωΑ-Ω])/g, '<sub>$1</sub>');
     return s;
   }
 
@@ -245,4 +267,5 @@
   }
 
   (typeof window !== 'undefined' ? window : globalThis).StudioMD = { render, texToHtml };
+  (typeof window !== 'undefined' ? window : globalThis).StudioMath = { texToHtml, renderInline };
 })();

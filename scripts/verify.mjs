@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const IS_CI = process.argv.includes('--ci');
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const SHOT_DIR = path.join(ROOT, 'docs', 'screenshots');
+const SHOT_DIR = process.env.STUDIO_SHOT_DIR || path.join(ROOT, 'docs', 'screenshots');
 
 let BASE = process.env.STUDIO_URL || 'http://127.0.0.1:8780';
 
@@ -263,7 +263,7 @@ async function testMcp() {
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
   const list = await waitId(2);
   const names = list.result.tools.map((t) => t.name);
-  for (const need of ['studio_feedback', 'studio_brief', 'studio_open', 'studio_invoke', 'studio_ui', 'studio_board']) {
+  for (const need of ['studio_feedback', 'studio_brief', 'studio_open', 'studio_invoke', 'studio_ui', 'studio_board','studio_team']) {
     assert.ok(names.includes(need), `缺少 MCP 工具 ${need}`);
   }
 
@@ -300,10 +300,13 @@ async function testBrowser() {
 
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-project]');
+  if (await page.locator('body.panel-closed').count()) await page.click('#btn-open-panel');
   await page.locator('[data-project]').filter({ hasText: 'agent工作室 · 自举迭代' }).click();
   await page.waitForFunction(() => document.getElementById('brand-name')?.textContent?.includes('agent工作室 · 自举迭代'));
   await page.locator('#room-list-work .lp-item').filter({ hasText: '主画布' }).click();
   await page.waitForSelector('.card.preview[data-id]');
+  const canvasProject = await page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('p'));
+  assert.ok(canvasProject, '画布项目应有可重开的地址');
   // 画布工具随项目 ui 状态持久化（别的会话可能留在抓手/连线等工具，非「选择」工具下点卡片不会弹批注、也不会拖卡）；
   // 验收前先显式归位到默认「选择 (V)」，不要依赖上一场会话留下的工具态。
   await page.locator('#toolbar .tb[data-tool="select"]').click();
@@ -417,7 +420,7 @@ async function testBrowser() {
   const narrowCtx = await browser.newContext({ viewport: { width: 420, height: 820 } });
   const np = await narrowCtx.newPage();
   np.on('pageerror', (e) => errors.push('narrow pageerror: ' + e.message));
-  await np.goto(`${BASE}/#p=agent-0l28`, { waitUntil: 'domcontentloaded' });
+  await np.goto(`${BASE}/#p=${encodeURIComponent(canvasProject)}`, { waitUntil: 'domcontentloaded' });
   await np.waitForSelector('.card.preview[data-id]');
   await np.waitForTimeout(350);
   const hasClosed = await np.evaluate(() => document.body.classList.contains('panel-closed'));
