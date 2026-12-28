@@ -9,6 +9,7 @@
 [![Release](https://img.shields.io/badge/Release-v1.6.0-1D9E75?style=flat-square)](https://github.com/huanweide/agent-studio/releases/tag/v1.6.0)
 [![Node](https://img.shields.io/badge/Node-18%2B-3B372E?style=flat-square)](#-30-秒启动)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-5B4BD6?style=flat-square)](#-可验证能力与边界)
+[![M8ven Score](https://m8ven.ai/badge/mcp/huanweide-agent-studio-vxe4vq?v=bab39f043bfbfefac633176b16c0491a)](https://m8ven.ai/mcp/huanweide-agent-studio-vxe4vq?s=readme)
 [![MCP](https://img.shields.io/badge/MCP-13_Tools-2F6FEB?style=flat-square)](#-安装-agent-skill-与-mcp)
 [![Skill](https://img.shields.io/badge/Skill-Ready-C2501F?style=flat-square)](skills/agent-studio/SKILL.md)
 [![License](https://img.shields.io/badge/License-MIT-6E6A5E?style=flat-square)](LICENSE)
