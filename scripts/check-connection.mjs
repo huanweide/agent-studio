@@ -4,9 +4,10 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { UI_ASSETS, MCP_TOOL_NAMES } from '../lib/manifest.mjs';
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
-const expectedTools=['studio_projects','studio_templates','studio_capabilities','studio_create_project','studio_upload','studio_state','studio_ui','studio_invoke','studio_feedback','studio_brief','studio_open','studio_export','studio_board','studio_team'];
-const uiFiles=['index.html','styles.css','render-md.js','assistant.js','preview-gestures.js','app.js'];
+const expectedTools=MCP_TOOL_NAMES;
+const uiFiles=UI_ASSETS;
 const identityPath=p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p);
 export function validateUrl(value){
   const u=new URL(value);

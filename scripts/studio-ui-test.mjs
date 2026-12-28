@@ -279,8 +279,25 @@ try {
   await page.click('#atlas-close');
   await page.waitForFunction(() => document.getElementById('atlas-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
 
+  // 提示词概念图书馆行为回归：搜索别名命中 + srcdoc 直渲互动效果 + 中文关联标签（禁裸 tm_ ID）
+  await page.click('#btn-library');
+  await page.waitForSelector('#library-panel:not(.hidden) #lib-search');
+  await page.fill('#lib-search', '毛玻璃');
+  await page.waitForFunction(() => (document.getElementById('lib-list')?.textContent || '').includes('玻璃态'), null, { timeout: 4000 });
+  await page.locator('#lib-list .lib-row').first().click();
+  await page.waitForSelector('#lib-demo-frame');
+  const libCheck = await page.evaluate(() => {
+    const fr = document.getElementById('lib-demo-frame');
+    const links = document.querySelector('.lib-links')?.textContent || '';
+    return { hasSrcdoc: !!(fr && fr.getAttribute('srcdoc') && fr.getAttribute('srcdoc').includes('玻璃态')), links };
+  });
+  assert.ok(libCheck.hasSrcdoc, '图书馆互动小效果必须用 srcdoc 直渲且含「玻璃态」内容');
+  assert.ok(libCheck.links.includes('悬浮态') && !libCheck.links.includes('tm_'), `相关概念应显示中文名而非原始 ID，实际：${libCheck.links}`);
+  await page.click('#lib-close');
+  await page.waitForFunction(() => document.getElementById('library-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
+
   assert.deepEqual(errors, [], '页面不应有 JS 报错：' + errors.join('; '));
-  console.log('PASS studio-ui-test: 在场条 / 工位卡（doing·进度·产出数）/ 署名与确认人 / 产出总览（分组·筛选·搜索·定位）/ 报告归属 / 空间融合 / 架构图谱（三栏·连线·点开详情·共享·可交互 iframe）');
+  console.log('PASS studio-ui-test: 在场条 / 工位卡 / 署名 / 产出总览 / 报告归属 / 空间融合 / 架构图谱 / 提示词图书馆（srcdoc+中文标签）');
 } catch (e) {
   failed = e;
   console.error('FAIL studio-ui-test:', e.message);

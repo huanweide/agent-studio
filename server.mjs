@@ -1,4 +1,10 @@
 import * as areas from './lib/shared-areas.mjs';
+import { publish, deltasSince, waitEvent, handleSse } from './lib/events-bus.mjs';
+import { runBatch } from './lib/batch.mjs';
+import { projectState } from './lib/projection.mjs';
+import { publishReport, patchReport, decideReport, annotateReport, diffReport, listReports, getReport, summarizeReportFeedback } from './lib/reports.mjs';
+import { queryLibrary, getTerm, upsertTerms, updateTerm, deleteTerm } from './lib/library.mjs';
+import { UI_ASSETS, UI_STATIC_FILES } from './lib/manifest.mjs';
 import {arrange,verifyDockArrangement} from './lib/dock.mjs';
 import {askGemini} from './lib/gemini.mjs';
 import {assistant} from './lib/assistant.mjs';
@@ -28,10 +34,10 @@ import { CAPABILITIES, capabilityCatalog } from './lib/capabilities.mjs';
 const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const VERSION = '1.6.0';
+const VERSION = '2.0.0';
 function computeUiHash() {
   const h = crypto.createHash('sha256');
-  for (const f of ['index.html', 'styles.css', 'render-md.js', 'assistant.js', 'preview-gestures.js', 'app.js']) {
+  for (const f of UI_ASSETS) {
     try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* ignore */ }
   }
   return h.digest('hex').slice(0, 10);
@@ -524,7 +530,7 @@ import {collect} from './lib/concepts.mjs';
 import {warmth} from './lib/teaching-style.mjs';
 import { guardLearning, learn, needsPass } from './lib/learning.mjs';
 import { askModel } from './lib/llm.mjs';
-function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio.owner }) {
+function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio.owner }, opts = {}) {
   const ctx = loadProject(pid);
   const st = ctx.state;
   const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
@@ -554,7 +560,92 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const r=pickRoom(ctx,args,'desk');
       guardRoomWrite(st,actor,r.id,action);
       result={ids:collect(st,r,args,fail)};
+      if (args.syncLibrary !== false && Array.isArray(args.items)) {
+        try {
+          upsertTerms(args.items.map((it) => ({
+            term: it.title || it.term,
+            group: it.domain || it.group || '提示词概念',
+            aliases: it.aliases || [],
+            oneLiner: it.oneLiner || (it.text ? String(it.text).slice(0, 240) : ''),
+            everyday: it.everyday || '',
+            promptTemplate: it.promptTemplate || '',
+            demoHtml: it.demoHtml || '',
+            demoCaption: it.demoCaption || '',
+          })), { by: actor?.name || 'Agent', project: ctx.id });
+        } catch { /* 全局图书馆增量同步失败不阻塞主流程 */ }
+      }
       say('整理概念 '+result.ids.length+' 项',null,r);
+      break;
+    }
+    case 'report.publish': {
+      const { report, isNew } = publishReport(st, args, actor, fail);
+      let card = null;
+      if (args.placeCard && (args.roomId || activeRoomOf(st)?.kind === 'canvas')) {
+        const r = args.roomId ? roomById(st, args.roomId) : activeRoomOf(st);
+        if (r && r.kind === 'canvas') {
+          const cid = shortId('it');
+          card = {
+            id: cid, kind: 'note', x: num(args.x, 80), y: num(args.y, 80), w: 280,
+            title: `📊 活报告 · ${report.title}`,
+            summary: `v${report.version} · ${report.blocks.length} 个原生交互区块`,
+            text: `${report.summary || '点击打开活报告台进行交互拍板与查看版本 Diff。'}\n\n直达：/report/${ctx.id}/${report.id}`,
+            reportId: report.id,
+            tags: ['report', 'living-report'],
+            ai: actor.kind === 'agent', by: who, author: actor.name,
+            deleted: false, createdAt: nowIso(),
+          };
+          r.items.push(card);
+          report.roomId = r.id;
+          report.cardId = cid;
+        }
+      }
+      result = { report, isNew, card, url: `${baseUrl()}/report/${ctx.id}/${report.id}` };
+      say(`${isNew ? '发布' : '更新'}活报告「${report.title}」v${report.version}`, report.id);
+      break;
+    }
+    case 'report.patch': {
+      const out = patchReport(st, args, actor, fail);
+      result = out;
+      say(`局部更新活报告「${out.report.title}」区块 ${out.block.id}`, out.report.id);
+      break;
+    }
+    case 'report.decide': {
+      const out = decideReport(st, args, actor, fail);
+      result = out;
+      say(`活报告拍板「${out.report.title}」${out.decision ? out.decision.verdict : '已撤销'}`, out.report.id);
+      break;
+    }
+    case 'report.annotate': {
+      const out = annotateReport(st, args, actor, fail);
+      result = out;
+      say(`活报告批注「${out.report.title}」：${out.annotation.text.slice(0, 40)}`, out.report.id);
+      break;
+    }
+    case 'report.diff': {
+      result = { diff: diffReport(st, args.reportId || args.id, args.from, args.to, fail) };
+      say(`查看活报告差异`, args.reportId || args.id);
+      break;
+    }
+    case 'library.list': {
+      result = queryLibrary(args);
+      say('查询提示词图书馆', null);
+      break;
+    }
+    case 'library.upsert': {
+      const list = Array.isArray(args.items) ? args.items : (args.term || args.title ? [args] : []);
+      if (!list.length) fail(400, '请提供 items 数组或 term 词条对象');
+      result = upsertTerms(list, { by: actor?.name || 'Agent', project: ctx.id });
+      say(`收录提示词概念 ${result.added} 新增 / ${result.merged} 合并`, null);
+      break;
+    }
+    case 'library.mark': {
+      if (!args.id) fail(400, '缺少词条 id');
+      let updated = null;
+      try { updated = updateTerm(String(args.id), args); }
+      catch (err) { fail(400, err.message); }
+      if (!updated) fail(404, '找不到词条：' + args.id);
+      result = { item: updated };
+      say(`标记提示词「${updated.term}」→ ${updated.mastery}`, null);
       break;
     }
     case 'learn.require':
@@ -1986,9 +2077,12 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
   }
   if (!UI_ONLY.has(action)) pushEvent(ctx, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
-  st.meta.rev += 1;
-  st.meta.updatedAt = nowIso();
-  saveCtx(ctx);
+  if (!opts.deferCommit) {
+    st.meta.rev += 1;
+    st.meta.updatedAt = nowIso();
+    saveCtx(ctx);
+    publish(pid, 'state', { rev: st.meta.rev, uiSeq: st.ui?.seq || 0, action, actor: actor.name, summary: evText || action, ref: evRef });
+  }
   return { ok: true, result, project: ctx.project, state: st };
 }
 
@@ -2501,10 +2595,18 @@ function buildFeedback(ctx) {
       lines.push(`- [${m.roomName}] ${target}：${m.text}${m.replies.length ? `（最新回复：${m.replies[m.replies.length - 1].text}）` : ''}`);
     }
   }
+  const { reportDecisions, reportAnnotations } = summarizeReportFeedback(st);
+  if (reportDecisions.length) {
+    lines.push(`活报告拍板 ${reportDecisions.length} 项：${reportDecisions.map((d) => `[${d.reportTitle}/${d.blockId}${d.rowId ? ':' + d.rowId : ''}] ${d.verdict}${d.note ? '（' + d.note + '）' : ''}`).join('；')}`);
+  }
+  if (reportAnnotations.length) {
+    lines.push(`活报告批注 ${reportAnnotations.length} 条：${reportAnnotations.map((a) => `[${a.reportTitle}/${a.blockId}] ${a.text}`).join('；')}`);
+  }
   if (!lines.length) lines.push('目前没有保留/否决标记，也没有未处理批注。');
   return {
     project: { id: ctx.id, name: p.name, template: p.template, description: p.description },
     reviews: st.reviews || [], kept, rejected, openMarks, lineage,
+    reportDecisions, reportAnnotations,
     actionableSummary: lines.join('\n'),
   };
 }
@@ -2786,14 +2888,27 @@ function sendFile(res, file, req) {
     res.end(buf);
   });
 }
+function renderStandaloneReportHtml(ctx, report) {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escHtml(report.title)} · 活报告</title>
+<link rel="stylesheet" href="/styles.css?v=${UI_HASH}">
+<link rel="stylesheet" href="/studio-v2.css?v=${UI_HASH}">
+</head><body class="rep-standalone">
+<div id="rep-solo-root"></div>
+<script src="/report-renderer.js?v=${UI_HASH}"></script>
+<script>window.StudioReports && window.StudioReports.mountStandalone(${JSON.stringify(ctx.id)}, ${JSON.stringify(report.id)});</script>
+</body></html>`;
+}
+
 function sendIndexHtml(res) {
   fs.readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8', (err, html) => {
     if (err) return sendJson(res, 404, { error: 'index.html 不存在' });
-    const bust = html.replace('<body ',sidebarMode?'<body data-mcp="1" ':'<body ')
-      .replace('href="/styles.css"', `href="/styles.css?v=${UI_HASH}"`)
-      .replace('src="/render-md.js"', `src="/render-md.js?v=${UI_HASH}"`)
-      .replace('src="/assistant.js"', `src="/assistant.js?v=${UI_HASH}"`)
-      .replace('src="/app.js"', `src="/app.js?v=${UI_HASH}"`);
+    let bust = html.replace('<body ', sidebarMode ? '<body data-mcp="1" ' : '<body ');
+    for (const f of UI_STATIC_FILES) {
+      bust = bust
+        .replace(`href="/${f}"`, `href="/${f}?v=${UI_HASH}"`)
+        .replace(`src="/${f}"`, `src="/${f}?v=${UI_HASH}"`);
+    }
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -2863,7 +2978,7 @@ const server = http.createServer(async (req, res) => {
     }
     // ---- 静态 ----
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) return sendIndexHtml(res);
-    if (req.method === 'GET' && (p === '/app.js' || p === '/assistant.js' || p === '/styles.css' || p === '/render-md.js')) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
+    if (req.method === 'GET' && UI_STATIC_FILES.includes(p.slice(1))) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
     if (req.method === 'GET' && /^\/(avatars|brand)\/[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp|svg)$/i.test(p)) {
       return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
     }
@@ -2899,6 +3014,60 @@ const server = http.createServer(async (req, res) => {
       const hit = findCanvasItem(ctx.state, itemId);
       if (!hit || hit.item.deleted) return sendJson(res, 404, { error: '找不到卡片：' + itemId });
       return sendText(res, 200, renderViewHtml(ctx, hit.room, hit.item), 'text/html; charset=utf-8');
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/report\/([a-z0-9][a-z0-9-]*)\/([A-Za-z0-9_-]+)$/))) {
+      const pid = m[1], rid = m[2];
+      const ctx = loadProject(pid);
+      const report = getReport(ctx.state, rid);
+      if (!report) return sendJson(res, 404, { error: '找不到活报告：' + rid });
+      return sendText(res, 200, renderStandaloneReportHtml(ctx, report), 'text/html; charset=utf-8');
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/library\/demo\/([A-Za-z0-9_-]+)$/))) {
+      const term = getTerm(m[1]);
+      if (!term || !term.demoHtml) return sendJson(res, 404, { error: '找不到互动小效果' });
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;",
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      });
+      return res.end(term.demoHtml);
+    }
+    // ---- 自增长提示词图书馆 API ----
+    if (p === '/api/library' && req.method === 'GET') {
+      return sendJson(res, 200, queryLibrary({
+        q: u.searchParams.get('q') || '',
+        group: u.searchParams.get('group') || '',
+        mastery: u.searchParams.get('mastery') || '',
+      }));
+    }
+    if (p === '/api/library/upsert' && req.method === 'POST') {
+      const b = await readBody(req);
+      const items = Array.isArray(b.items) ? b.items : (b.term || b.title ? [b] : []);
+      if (!items.length) return sendJson(res, 400, { ok: false, error: '请提供 items 数组或词条对象' });
+      return sendJson(res, 200, { ok: true, ...upsertTerms(items, { by: b.author || studio.owner, project: b.project || null }) });
+    }
+    if ((m = p.match(/^\/api\/library\/([A-Za-z0-9_-]+)$/))) {
+      const tid = m[1];
+      if (req.method === 'GET') {
+        const item = getTerm(tid);
+        if (!item) return sendJson(res, 404, { error: '找不到词条：' + tid });
+        return sendJson(res, 200, { ok: true, item });
+      }
+      if (req.method === 'PATCH') {
+        const b = await readBody(req);
+        try {
+          const item = updateTerm(tid, b);
+          if (!item) return sendJson(res, 404, { error: '找不到词条：' + tid });
+          return sendJson(res, 200, { ok: true, item });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+      }
+      if (req.method === 'DELETE') {
+        if (!deleteTerm(tid)) return sendJson(res, 404, { error: '找不到词条：' + tid });
+        return sendJson(res, 200, { ok: true });
+      }
     }
     // ---- API ----
     if (p === '/api/health' && req.method === 'GET') {
@@ -3004,8 +3173,50 @@ const server = http.createServer(async (req, res) => {
       const ctx = createProject({ name: b.name, template: b.template, description: b.description }, actor);
       return sendJson(res, 201, { ok: true, project: ctx.project, state: ctx.state, location: makeLocation(ctx.id, ctx.state.ui.activeRoom) });
     }
-    if ((m = p.match(/^\/api\/projects\/([a-z0-9][a-z0-9-]*)(?:\/(state|ui|action|agent|events|export|upload|feedback|brief|assistant))?$/))) {
-      const pid = m[1], sub = m[2] || '';
+    if ((m = p.match(/^\/api\/projects\/([a-z0-9][a-z0-9-]*)(?:\/(state|ui|action|agent|events|export|upload|feedback|brief|assistant|stream|delta|batch|reports))?(?:\/([A-Za-z0-9_-]+))?(?:\/(diff))?$/))) {
+      const pid = m[1], sub = m[2] || '', subId = m[3] || '', subTail = m[4] || '';
+      if (sub === 'stream' && req.method === 'GET') {
+        const ctx = loadProject(pid);
+        return handleSse(req, res, pid, { rev: ctx.state.meta.rev, uiSeq: ctx.state.ui?.seq || 0, uiHash: UI_HASH });
+      }
+      if (sub === 'delta' && req.method === 'GET') {
+        const ctx = loadProject(pid);
+        const sinceRev = Number(u.searchParams.get('sinceRev') || 0);
+        return sendJson(res, 200, { ok: true, rev: ctx.state.meta.rev, deltas: deltasSince(pid, sinceRev) });
+      }
+      if (sub === 'batch' && req.method === 'POST') {
+        const b = await readBody(req);
+        const ctx = loadProject(pid);
+        const actor = b.asHuman
+          ? { kind: 'human', name: studio.owner }
+          : { kind: 'agent', name: b.author || 'Agent' };
+        const out = runBatch({
+          ops: b.ops,
+          ctx,
+          actor,
+          fail,
+          execOne: (actName, actArgs, actActor) => invoke(pid, actName, actArgs, actActor, { deferCommit: true }).result,
+          finalize: ({ count, elapsedMs }) => {
+            ctx.state.meta.rev += 1;
+            ctx.state.meta.updatedAt = nowIso();
+            saveCtx(ctx);
+            publish(pid, 'state', { rev: ctx.state.meta.rev, uiSeq: ctx.state.ui?.seq || 0, action: 'studio.batch', actor: actor.name, count, elapsedMs });
+            return { rev: ctx.state.meta.rev };
+          },
+        });
+        return sendJson(res, 200, { ok: true, ...out });
+      }
+      if (sub === 'reports' && req.method === 'GET') {
+        const ctx = loadProject(pid);
+        if (!subId) return sendJson(res, 200, { ok: true, reports: listReports(ctx.state) });
+        if (subTail === 'diff') {
+          const diff = diffReport(ctx.state, subId, u.searchParams.get('from'), u.searchParams.get('to'), fail);
+          return sendJson(res, 200, { ok: true, diff });
+        }
+        const report = getReport(ctx.state, subId);
+        if (!report) fail(404, '找不到活报告：' + subId);
+        return sendJson(res, 200, { ok: true, report });
+      }
       if (!sub && req.method === 'PATCH') {
         const b = await readBody(req);
         const r = invoke(pid, 'project.update', { name: b.name, description: b.description, color: b.color }, { kind: 'human', name: studio.owner });
@@ -3018,7 +3229,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (sub === 'state' && req.method === 'GET') {
         const ctx = loadProject(pid);
-        return sendJson(res, 200, { project: ctx.project, state: ctx.state });
+        const view = u.searchParams.get('view') || '';
+        if (!view || view === 'full') return sendJson(res, 200, { project: ctx.project, state: ctx.state });
+        return sendJson(res, 200, projectState(ctx.project, ctx.state, {
+          view,
+          roomId: u.searchParams.get('roomId') || '',
+          compact: u.searchParams.get('compact') || '',
+        }));
       }
       if (sub === 'action' && req.method === 'POST') {
         const b = await readBody(req);
@@ -3075,6 +3292,14 @@ const server = http.createServer(async (req, res) => {
         return sendText(res, 200, md, 'text/markdown; charset=utf-8');
       }
       if (sub === 'feedback' && req.method === 'GET') {
+        const waitSec = Math.min(20, Math.max(0, Number(u.searchParams.get('waitSeconds') || 0)));
+        const sinceRev = Number(u.searchParams.get('sinceRev') || 0);
+        if (waitSec > 0) {
+          const curCtx = loadProject(pid);
+          if (!sinceRev || curCtx.state.meta.rev <= sinceRev) {
+            await waitEvent(pid, (evName, pl) => evName === 'state' && (!sinceRev || (pl.rev || 0) > sinceRev), waitSec * 1000);
+          }
+        }
         const ctx = loadProject(pid);
         return sendJson(res, 200, buildFeedback(ctx));
       }

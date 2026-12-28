@@ -6,6 +6,7 @@ import net from 'node:net';
 import {spawn,spawnSync} from 'node:child_process';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
+import {MCP_TOOL_NAMES} from '../lib/manifest.mjs';
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'studio-connection-'));
 const probe=net.createServer();probe.listen(0,'127.0.0.1');await once(probe,'listening');
@@ -26,8 +27,8 @@ try{
   assert.equal(r.ok,true);
   const {project:{id}}=await r.json();
   const run=(data,project)=>spawnSync(process.execPath,['scripts/check-connection.mjs','--url='+url,'--data='+data,'--project='+project],{cwd:root,encoding:'utf8',timeout:16000});
-  const good=run(temp,id);assert.equal(good.status,0,good.stderr);assert.equal(JSON.parse(good.stdout).tools,14);
-  console.log('PASS actual health, exact project and 14-tool MCP roundtrip: '+good.stdout.trim());
+  const good=run(temp,id);assert.equal(good.status,0,good.stderr);assert.equal(JSON.parse(good.stdout).tools,MCP_TOOL_NAMES.length);
+  console.log(`PASS actual health, exact project and ${MCP_TOOL_NAMES.length}-tool MCP roundtrip: `+good.stdout.trim());
   const wrongData=run(temp+'-different',id);assert.equal(wrongData.status,1);assert.match(wrongData.stderr,/数据目录不一致/);
   const wrongProject=run(temp,'prj-nonexistent');assert.equal(wrongProject.status,1);assert.match(wrongProject.stderr,/准确的项目 ID/);
   console.log('PASS actual wrong data directory and missing project rejected');

@@ -295,12 +295,56 @@
     if (S.ui.seq !== lastUiSeq) { lastUiSeq = S.ui.seq; applyUiFromState(); }
     render();
   }
-  async function act(action, args = {}) {
+  // v2.0 撤销/重做命令栈 + SSE 流句柄 + 视口剔除
+  const undoStack = [];
+  const redoStack = [];
+  let sseSource = null;
+  let ssePid = null;
+  let cullRaf = 0;
+
+  function captureUndo(action, args) {
+    if (!S || !PJ) return null;
+    if (action === 'item.update' && args.id) {
+      const it = itemById(args.id);
+      if (!it) return null;
+      return {
+        label: `修改「${it.title || it.id}」`,
+        undo: { action: 'item.update', args: { id: it.id, x: it.x, y: it.y, w: it.w, title: it.title, text: it.text, caption: it.caption, color: it.color } },
+        redo: { action, args: { ...args } },
+      };
+    }
+    if (action === 'item.delete' && args.id) {
+      return { label: '删除卡片', undo: { action: 'item.restore', args: { id: args.id } }, redo: { action: 'item.delete', args: { id: args.id } } };
+    }
+    if (action === 'item.restore' && args.id) {
+      return { label: '恢复卡片', undo: { action: 'item.delete', args: { id: args.id } }, redo: { action: 'item.restore', args: { id: args.id } } };
+    }
+    return null;
+  }
+
+  async function runUndo() {
+    const entry = undoStack.pop();
+    if (!entry || !PJ) { toast('没有可撤销的操作'); return; }
+    redoStack.push(entry);
+    await act(entry.undo.action, entry.undo.args, { fromUndo: true });
+    toast('↺ 已撤销：' + entry.label, 1800);
+  }
+  async function runRedo() {
+    const entry = redoStack.pop();
+    if (!entry || !PJ) { toast('没有可重做的操作'); return; }
+    undoStack.push(entry);
+    await act(entry.redo.action, entry.redo.args, { fromUndo: true });
+    toast('↻ 已重做：' + entry.label, 1800);
+  }
+
+  async function act(action, args = {}, opts = {}) {
     if (!PJ) return null;
+    const rec = !opts.fromUndo ? captureUndo(action, args) : null;
     try {
       const target=PJ.id;
       const j = await api(`/api/projects/${target}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, args }) });
       if(PJ?.id!==target)return null;
+      if (rec) { undoStack.push(rec); if (undoStack.length > 50) undoStack.shift(); redoStack.length = 0; }
       accept(j); return j;
     } catch (e) {
       const tip = e.hint || e.explain || '';
@@ -353,6 +397,7 @@
     els.toast.textContent = msg; els.toast.classList.remove('hidden');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => els.toast.classList.add('hidden'), ms);
   }
+  window.StudioToast = toast;
 
   // ---------------------------------------------------------------- 弹窗
   function openModal(html) { modalOpen = true; els.modalBody.innerHTML = html; els.modal.classList.remove('hidden'); els.modalBody.scrollTop = 0; }
@@ -479,6 +524,11 @@
     if (els.btnAtlasN) {
       const nodes = (S && S.atlas && Array.isArray(S.atlas.nodes)) ? S.atlas.nodes : [];
       els.btnAtlasN.textContent = nodes.length ? String(nodes.length) : '';
+    }
+    const repBadge = document.getElementById('btn-reports-n');
+    if (repBadge) {
+      const rps = (S && Array.isArray(S.reports)) ? S.reports : [];
+      repBadge.textContent = rps.length ? String(rps.length) : '';
     }
   }
 
@@ -616,9 +666,40 @@
   }
 
   // ---------------------------------------------------------------- 画布渲染
+  // v2.0 视口剔除：超过 40 张卡时隐藏视口外（+400px 缓冲）DOM，保持拖动缩放 60fps
+  function scheduleViewportCull() {
+    if (cullRaf) return;
+    cullRaf = requestAnimationFrame(() => {
+      cullRaf = 0;
+      const r = activeRoom();
+      if (!r || r.kind !== 'canvas' || !els.items || !els.stage) return;
+      const cards = els.items.querySelectorAll(':scope > .card[data-id]');
+      if (cards.length <= 40) {
+        for (const el of cards) if (el.dataset.culled) { el.style.display = ''; delete el.dataset.culled; }
+        return;
+      }
+      const sw = els.stage.clientWidth || 1200, sh = els.stage.clientHeight || 800;
+      const pad = 400 / Math.max(0.15, cam.z);
+      const minX = (-cam.x) / cam.z - pad, minY = (-cam.y) / cam.z - pad;
+      const maxX = (sw - cam.x) / cam.z + pad, maxY = (sh - cam.y) / cam.z + pad;
+      for (const el of cards) {
+        const it = itemById(el.dataset.id);
+        if (!it) continue;
+        const w = it.w || 240, h = it._h || it.h || 180;
+        const inView = !(it.x + w < minX || it.x > maxX || it.y + h < minY || it.y > maxY);
+        if (!inView && !sel.has(it.id)) {
+          if (!el.dataset.culled) { el.style.display = 'none'; el.dataset.culled = '1'; }
+        } else if (el.dataset.culled) {
+          el.style.display = ''; delete el.dataset.culled;
+        }
+      }
+    });
+  }
+
   function applyCam() {
     els.world.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`;
     els.zoomLabel.textContent = Math.round(cam.z * 100) + '%';
+    scheduleViewportCull();
   }
   function contentBoxLocal(r) {
     const xs = [], ys = [], xe = [], ye = [];
@@ -3026,6 +3107,7 @@
       if (S.ui.cam && Number.isFinite(S.ui.cam.x)) { cam = { x: S.ui.cam.x, y: S.ui.cam.y, z: S.ui.cam.z }; camReady = true; } else camReady = false;
       localStorage.setItem('studio.pid', pid);
       history.replaceState(null, '', `#p=${pid}`);
+      connectSse(pid);
       render();
       sendVp();
       if (opts.r && room(opts.r) && activeRoom()?.id !== opts.r) await act('room.open', { roomId: opts.r });
@@ -4032,9 +4114,66 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       }
     } catch { /* 服务重启空窗 */ }
   }
+  function connectSse(pid) {
+    if (!window.EventSource || !pid) return;
+    if (ssePid === pid && sseSource && sseSource.readyState !== 2) return;
+    try { sseSource?.close(); } catch { /* ignore */ }
+    ssePid = pid;
+    const es = new EventSource(`/api/projects/${encodeURIComponent(pid)}/stream`);
+    sseSource = es;
+    es.addEventListener('hello', (ev) => {
+      try {
+        const d = JSON.parse(ev.data || '{}');
+        if (d.uiHash && bootedUiHash && d.uiHash !== bootedUiHash && !reloadingUi) {
+          reloadingUi = true;
+          toast('前端资源已更新，正在自动刷新…', 1500);
+          setTimeout(() => location.reload(), 250);
+        }
+      } catch { /* ignore */ }
+    });
+    es.addEventListener('state', (ev) => {
+      try {
+        const d = JSON.parse(ev.data || '{}');
+        if (PJ && PJ.id === pid && (!S || d.rev !== S.meta.rev || (d.uiSeq || 0) !== lastUiSeq)) {
+          poll(false);
+        }
+      } catch { poll(false); }
+    });
+  }
+
+  window.StudioCmdKHooks = {
+    getContext: () => ({
+      pid: PJ ? PJ.id : null,
+      projects: (STUDIO && STUDIO.projects) || [],
+      rooms: (S && S.rooms) || [],
+      items: (activeRoom() && activeRoom().items ? activeRoom().items.filter((i) => !i.deleted) : []),
+      reports: (S && S.reports) || [],
+      switchProject: (id) => switchProject(id),
+      openRoom: (id) => act('room.open', { roomId: id }),
+      focusItem: (id) => act('view.focus', { itemId: id }),
+    }),
+    openReports: () => { if (PJ) window.StudioReports?.open(PJ.id); else toast('请先打开一个项目'); },
+    undo: runUndo,
+    redo: runRedo,
+  };
+
   async function boot() {
     if (!panelOpen) document.body.classList.add('panel-closed');
     bind();
+    document.getElementById('btn-library')?.addEventListener('click', () => window.StudioLibrary?.open());
+    document.getElementById('btn-open-library')?.addEventListener('click', () => window.StudioLibrary?.open());
+    document.getElementById('btn-reports')?.addEventListener('click', () => {
+      if (PJ) window.StudioReports?.open(PJ.id);
+      else toast('请先打开一个项目');
+    });
+    document.addEventListener('keydown', (e) => {
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) runRedo(); else runUndo();
+      }
+    });
     try {
       const [s, t] = await Promise.all([api('/api/studio'), api('/api/templates')]);
       STUDIO = { studio: s.studio, projects: s.projects };
@@ -4043,7 +4182,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       if (s.studio && s.studio.uiHash) bootedUiHash = s.studio.uiHash;
       if (!railClosed) closeAssistantPanel();   // 右侧默认是协作 Agent 栏；工作助手改为按需从按钮打开
     } catch (e) {
-      document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:#6E6A5E;background:#EFEDE6">连不上服务（8780）——在 agent-studio 目录跑 <code style="margin:0 4px">node server.mjs</code> 再刷新</div>`;
+      document.body.innerHTML = `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:#6E6A5E;background:#FAFAFA">连不上服务（8780）——在 agent-studio 目录跑 <code style="margin:0 4px">node server.mjs</code> 再刷新</div>`;
       return;
     }
     const hp = parseHash();
@@ -4051,8 +4190,9 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     if (want && STUDIO.projects.some((p) => p.id === want)) { PJ = null; await switchProject(want, hp); }
     else if (STUDIO.projects.length) { PJ = null; await switchProject(STUDIO.projects[0].id); }
     else { PJ = null; S = null; render(); }
-    setInterval(() => poll(false), 900);
-    setInterval(async () => { await refreshStudio(); if (!PJ || !S) render(); }, 5000);
+    // SSE 主通道已毫秒级推送，poll 降频到 3500ms 仅作 UI_HASH 与断线兜底
+    setInterval(() => poll(false), 3500);
+    setInterval(async () => { await refreshStudio(); if (!PJ || !S) render(); }, 6000);
   }
   boot();
 })();

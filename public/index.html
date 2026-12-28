@@ -6,6 +6,7 @@
 <title>agent studio</title>
 <link rel="icon" type="image/jpeg" href="/brand/logo.jpg">
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/studio-v2.css">
 </head>
 <body class="mode-canvas">
 
@@ -35,7 +36,7 @@
         <div id="room-list-work"></div>
       </div>
       <div class="lp-group" data-group="learn">
-        <div class="lp-sub learn" title="思维导图、讲义与沉淀"><span>学习角</span></div>
+        <div class="lp-sub learn" title="思维导图、讲义与沉淀"><span>学习角</span><button type="button" class="mini-btn lib-btn" id="btn-open-library" title="打开跨项目自增长提示词概念图书馆（含互动小效果）">📚 图书馆 <b id="lib-badge"></b></button></div>
         <div id="room-list-learn"></div>
       </div>
       <button class="hidden" id="btn-new-work-room" aria-hidden="true" tabindex="-1"></button>
@@ -74,10 +75,20 @@
       </button>
     </div>
     <div class="tb-right">
+      <button id="btn-cmdk" class="tb-pill cmdk-pill" title="全局命令面板（Ctrl+K）：秒跳项目、空间、活报告、提示词概念">
+        <span>搜索</span><kbd>Ctrl K</kbd>
+      </button>
+      <button id="btn-reports" class="tb-pill rep-pill" title="活报告工作台：原生声明式交互报告、拍板与版本 Diff">
+        <span>活报告</span><b id="btn-reports-n"></b>
+      </button>
+      <button id="btn-library" class="tb-pill lib-pill" title="自增长提示词概念图书馆（含玻璃态/悬浮态/渐进式披露等互动小效果）">
+        <span>提示词库</span><b id="btn-library-n"></b>
+      </button>
       <button id="btn-mindmap" class="tb-pill mm-pill" title="思维导图查看器：大字号、高对比度、滚轮向中心缩放、一键展开收起">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5.5" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="19" cy="18.5" r="2.2"/><path d="M7.2 11.2l9.6-4.8M7.2 12h9.6M7.2 12.8l9.6 4.8"/></svg>
         <span>思维导图</span>
       </button>
+      <button id="btn-lang" class="tb-pill lang-pill" title="Switch English / 切换中文" aria-label="切换语言">EN</button>
       <button id="btn-theme" class="tb-pill theme-pill" title="切换深空黑青 / 暖纸浅色风格" aria-label="切换主题">🌙</button>
       <button id="btn-outputs" class="tb-pill" title="产出总览：谁做了什么，一眼看清">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="7" height="7" rx="1.6"/><rect x="13.5" y="4" width="7" height="7" rx="1.6"/><rect x="3.5" y="13" width="7" height="7" rx="1.6"/><path d="M14 16.5h6M17 13.5v6"/></svg>
@@ -209,11 +220,64 @@
     </div>
   </div>
 </div>
+<div id="report-panel" class="overlay hidden" role="dialog" aria-label="活报告工作台">
+  <div class="rep-shell">
+    <header class="rep-head">
+      <b>活报告工作台</b>
+      <span id="rep-sub" class="rep-sub"></span>
+      <button id="rep-close" class="ghost-ic" title="关闭">×</button>
+    </header>
+    <div class="rep-body">
+      <aside id="rep-side" class="rep-side"></aside>
+      <div id="rep-main" class="rep-main"></div>
+    </div>
+  </div>
+</div>
+<div id="library-panel" class="overlay hidden" role="dialog" aria-label="自增长提示词概念图书馆">
+  <div class="lib-shell">
+    <header class="lib-head">
+      <div class="lib-ht">
+        <b>📚 提示词概念图书馆</b>
+        <span id="lib-sub" class="lib-sub"></span>
+      </div>
+      <div id="lib-prog" class="lib-prog"></div>
+      <button type="button" id="lib-add-open" class="lib-add-btn">＋ 收录概念</button>
+      <button id="lib-close" class="ghost-ic" title="关闭">×</button>
+    </header>
+    <div class="lib-body">
+      <aside class="lib-side">
+        <div class="lib-filters">
+          <input id="lib-search" class="lib-search" type="search" placeholder="搜索中文 / 英文 / 别名（如：毛玻璃）" aria-label="搜索提示词概念">
+          <div id="lib-groups" class="lib-chips"></div>
+          <select id="lib-mastery-filter" class="lib-search" aria-label="按掌握度筛选">
+            <option value="all">全部掌握度</option>
+            <option value="new">已收录</option>
+            <option value="practicing">练习中</option>
+            <option value="mastered">已掌握</option>
+          </select>
+        </div>
+        <div id="lib-list" class="lib-list"></div>
+      </aside>
+      <div id="lib-main" class="lib-main"></div>
+    </div>
+  </div>
+</div>
+<div id="cmdk-panel" class="overlay hidden" role="dialog" aria-label="命令面板">
+  <div class="cmdk-box">
+    <input id="cmdk-inp" class="cmdk-inp" placeholder="输入关键词跳转项目、空间、活报告、提示词概念（如：玻璃态）…">
+    <div id="cmdk-list" class="cmdk-list"></div>
+    <div class="cmdk-foot"><span>↑↓ 选择 · Enter 执行</span><span>Esc 关闭</span></div>
+  </div>
+</div>
 <div id="toast" class="hidden"></div>
 <div id="marquee" class="hidden"></div>
 <input type="file" id="file-input" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden>
+<script src="/i18n.js"></script>
 <script src="/render-md.js"></script>
 <script src="/assistant.js"></script>
+<script src="/report-renderer.js"></script>
+<script src="/library-ui.js"></script>
+<script src="/cmd-palette.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

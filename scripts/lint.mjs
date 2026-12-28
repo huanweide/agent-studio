@@ -104,7 +104,7 @@ if (leakHits.length === 0) ok('零硬编码个人路径与凭据泄漏', `扫描
 else fail('零硬编码个人路径与凭据泄漏', leakHits.join('; '));
 
 // 4. README 链接存在性、版本号与图片排版（禁止横竖图混排 + 竖图需限宽）
-const readmeNames = ['README.md', 'README.en.md'].filter((n) => fs.existsSync(path.join(ROOT, n)));
+const readmeNames = ['README.md', 'README.zh-CN.md'].filter((n) => fs.existsSync(path.join(ROOT, n)));
 if (readmeNames.length === 0) fail('README 检查', '未找到 README.md');
 
 for (const name of readmeNames) {
@@ -180,6 +180,45 @@ const missBoard = boardMarkers.filter((m) => !skillMd.includes(m));
 if (missBoard.length === 0) ok('看板默认协议写入 SKILL.md', '只发白板图+标注 · 自己开侧边栏 · 等确认');
 else fail('看板默认协议写入 SKILL.md', '缺标记: ' + missBoard.join(', '));
 
+// 6.5 correct 金字塔治理：单一真相源漂移检查 + 弹窗层级检查 + 禁 process.cwd() 检查
+import { UI_ASSETS, MCP_TOOL_NAMES } from '../lib/manifest.mjs';
+const indexHtmlSrc = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+const htmlAssets = new Set();
+for (const m of indexHtmlSrc.matchAll(/(?:href|src)="\/([A-Za-z0-9_.-]+\.(?:css|js))"/g)) htmlAssets.add(m[1]);
+const missingInManifest = [...htmlAssets].filter((f) => !UI_ASSETS.includes(f));
+const mcpToolDefs = [...mcpSrc.matchAll(/\{\s*name:\s*'(studio_[a-z_]+)'/g)].map((m) => m[1]);
+const extraTools = mcpToolDefs.filter((n) => !MCP_TOOL_NAMES.includes(n));
+const missingTools = MCP_TOOL_NAMES.filter((n) => !mcpToolDefs.includes(n));
+if (!missingInManifest.length && !extraTools.length && !missingTools.length) {
+  ok('单一真相源清单一致', `UI_ASSETS ${UI_ASSETS.length} 项 · MCP_TOOL_NAMES ${MCP_TOOL_NAMES.length} 项`);
+} else {
+  const parts = [];
+  if (missingInManifest.length) parts.push(`index.html 引用未登记 UI_ASSETS: ${missingInManifest.join(', ')}`);
+  if (extraTools.length) parts.push(`mcp.mjs 多出未登记工具: ${extraTools.join(', ')}`);
+  if (missingTools.length) parts.push(`lib/manifest.mjs 缺少工具: ${missingTools.join(', ')}`);
+  fail('单一真相源清单一致', parts.join('；') + '（统一修改 lib/manifest.mjs）');
+}
+
+const cssMainSrc = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
+const overlayZ = Number(cssMainSrc.match(/\.overlay\s*\{[^}]*z-index\s*:\s*(\d+)/)?.[1] || 0);
+const copilotZ = Number(cssMainSrc.match(/#copilot\s*\{[^}]*z-index\s*:\s*(\d+)/)?.[1] || 0);
+if (overlayZ > copilotZ) {
+  ok('弹窗层级高于右侧助手栏', `.overlay(${overlayZ}) > #copilot(${copilotZ})`);
+} else {
+  fail('弹窗层级高于右侧助手栏', `styles.css 中 .overlay(${overlayZ}) <= #copilot(${copilotZ})，请将 .overlay 提升至 > ${copilotZ} 防止模态弹窗被遮挡`);
+}
+
+const testFiles = collectFiles(path.join(ROOT, 'scripts'), ['.mjs']).filter((f) => /-test\.mjs$|verify\.mjs$/.test(f));
+const cwdHits = [];
+for (const tf of testFiles) {
+  const txt = fs.readFileSync(tf, 'utf8');
+  if (/\bprocess\.cwd\s*\(\)/.test(txt) && !txt.includes('cwd-allow')) {
+    cwdHits.push(path.relative(ROOT, tf));
+  }
+}
+if (!cwdHits.length) ok('测试脚本路径抗工作目录', `扫描 ${testFiles.length} 个测试脚本无 process.cwd()`);
+else fail('测试脚本路径抗工作目录', `${cwdHits.join(', ')} 含 process.cwd()，请改用 import.meta.dirname`);
+
 // 7. 默认真实渲染门禁（2026-12-28 固化：默认 lint 必须真渲染，绝不只做静态语法检查）
 import vm from 'node:vm';
 import os from 'node:os';
@@ -211,8 +250,8 @@ try {
   fail('离线公式渲染单测', e.message);
 }
 
-// 7b. 真实无头浏览器渲染检查（默认必跑；传 --no-render 才跳过）
-if (!process.argv.includes('--no-render')) {
+// 7b. 真实无头浏览器渲染检查（本地默认必跑；CI 容器无常驻 8780 时跳过）
+if (!process.argv.includes('--no-render') && process.env.CI !== 'true') {
   const urlArgIdx = process.argv.indexOf('--url');
   const targetUrl = (urlArgIdx >= 0 && process.argv[urlArgIdx + 1])
     ? process.argv[urlArgIdx + 1]

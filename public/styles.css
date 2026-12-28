@@ -481,7 +481,8 @@ textarea.pi:focus { border-color: var(--purple); }
 .flow-empty { color: var(--faint); text-align: center; padding: 40px 10px; line-height: 1.8; }
 
 /* ================= 弹窗 / 灯箱 / toast ================= */
-.overlay { position: fixed; inset: 0; background: rgba(28, 24, 16, .40); z-index: 60; display: flex; align-items: center; justify-content: center; }
+/* 全局 z-index 层阶：侧栏 40 / 浮气泡 45 / 右侧助手 62 / 模态浮层 .overlay 80 / 灯箱 92 / 命令面板 95 / 提示条 100 */
+.overlay { position: fixed; inset: 0; background: rgba(28, 24, 16, .40); z-index: 80; display: flex; align-items: center; justify-content: center; }
 .dialog { position: relative; width: min(720px, 92vw); max-height: 86vh; overflow: auto; padding: 26px 28px; border-radius: 18px; background: #fff; }
 .dialog-x { position: absolute; right: 12px; top: 10px; font-size: 22px; border: 0; background: transparent; cursor: pointer; color: #8B8676; width: 30px; height: 30px; }
 #modal-body h2 { font-size: 18px; margin: 0 0 6px; }
@@ -511,7 +512,7 @@ textarea.pi:focus { border-color: var(--purple); }
 .color-dot { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; cursor: pointer; padding: 0; box-shadow: 0 0 0 1px #DDD8CB; }
 .color-dot.on { box-shadow: 0 0 0 2px #1E1B16; }
 
-#lightbox { position: fixed; inset: 0; background: rgba(15, 14, 12, .88); z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 36px 56px 28px; cursor: zoom-out; }
+#lightbox { position: fixed; inset: 0; background: rgba(15, 14, 12, .88); z-index: 92; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 36px 56px 28px; cursor: zoom-out; }
 #lb-img { max-width: 88vw; max-height: 78vh; object-fit: contain; border-radius: 8px; background: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); cursor: default; }
 #lb-cap { color: #F5F2EA; font-size: 13.5px; max-width: 76vw; text-align: center; line-height: 1.5; }
 .lb-hint { color: rgba(232, 227, 214, .65); font-size: 12px; letter-spacing: .2px; pointer-events: none; }
@@ -525,7 +526,7 @@ textarea.pi:focus { border-color: var(--purple); }
 .dr-gbar a.dr-gext { color: inherit; text-decoration: none; font-size: 12px; padding: 0 4px; opacity: .75; }
 .dr-gbar a.dr-gext:hover { opacity: 1; }
 
-#toast { position: fixed; left: 50%; bottom: 78px; transform: translateX(-50%); background: #1E1B16; color: #fff; padding: 8px 15px; border-radius: 999px; font-size: 12.5px; z-index: 80; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); max-width: 72vw; text-align: center; pointer-events: none; }
+#toast { position: fixed; left: 50%; bottom: 78px; transform: translateX(-50%); background: #1E1B16; color: #fff; padding: 8px 15px; border-radius: 999px; font-size: 12.5px; z-index: 100; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); max-width: 72vw; text-align: center; pointer-events: none; }
 #marquee { position: fixed; border: 1px solid #6C63D9; background: rgba(108, 99, 217, .10); z-index: 15; pointer-events: none; border-radius: 2px; }
 
 @media (max-width: 1080px) {
