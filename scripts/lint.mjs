@@ -104,7 +104,7 @@ if (leakHits.length === 0) ok('零硬编码个人路径与凭据泄漏', `扫描
 else fail('零硬编码个人路径与凭据泄漏', leakHits.join('; '));
 
 // 4. README 链接存在性、版本号与图片排版（禁止横竖图混排 + 竖图需限宽）
-const readmeNames = ['README.md', 'README.zh-CN.md'].filter((n) => fs.existsSync(path.join(ROOT, n)));
+const readmeNames = ['README.md', 'README.en.md'].filter((n) => fs.existsSync(path.join(ROOT, n)));
 if (readmeNames.length === 0) fail('README 检查', '未找到 README.md');
 
 for (const name of readmeNames) {
