@@ -175,10 +175,37 @@ const hasBoardCli = boardCli.includes("cmd === 'board'")
 if (hasBoardCli) ok('看板一条龙 CLI', 'agent.mjs board + scripts/board.mjs + scripts/lint-board.mjs');
 else fail('看板一条龙 CLI', '缺 cmd board / board.mjs / lint-board.mjs 之一');
 const skillMd = fs.readFileSync(path.join(ROOT, 'skills', 'agent-studio', 'SKILL.md'), 'utf8');
-const boardMarkers = ['agent.mjs board', '默认展示协议', '白板', '标注', '无边面板', 'CUA', 'lint-board'];
+const boardMarkers = ['agent.mjs board', '默认展示协议', '白板', '标注', '无边面板', 'CUA', 'lint-board', 'studio_report', 'studio_library', '100 项交接'];
 const missBoard = boardMarkers.filter((m) => !skillMd.includes(m));
-if (missBoard.length === 0) ok('看板默认协议写入 SKILL.md', '只发白板图+标注 · 自己开侧边栏 · 等确认');
-else fail('看板默认协议写入 SKILL.md', '缺标记: ' + missBoard.join(', '));
+if (missBoard.length === 0) ok('看板与 v2.1 协议写入 SKILL.md', '含白板/活报告/提示词库/100 项交接');
+else fail('看板与 v2.1 协议写入 SKILL.md', '缺标记: ' + missBoard.join(', '));
+
+// 6.2 correct 金字塔治理：check 里的全部测试脚本必须纳入 build-release.ps1 打包列表
+const checkCmd = pkg.scripts?.check || '';
+const checkScripts = [...checkCmd.matchAll(/scripts\/([A-Za-z0-9_.-]+\.mjs)/g)].map((m) => m[1]);
+const releasePs1 = fs.readFileSync(path.join(ROOT, 'scripts', 'build-release.ps1'), 'utf8');
+const missInRelease = [...new Set(checkScripts)].filter((f) => !releasePs1.includes(`'${f}'`));
+if (missInRelease.length === 0) ok('发布包与 check 测试脚本对齐', `${new Set(checkScripts).size} 个脚本全在 build-release.ps1 中`);
+else fail('发布包与 check 测试脚本对齐', `build-release.ps1 缺少: ${missInRelease.join(', ')}（请补入 scripts/build-release.ps1）`);
+
+// 6.3 correct 金字塔治理：暗色激活态防白底白字 + --faint 对比度下限
+const v2Css = fs.readFileSync(path.join(ROOT, 'public', 'studio-v2.css'), 'utf8');
+const darkRepOnMatches = [...v2Css.matchAll(/html\.theme-dark\s+\.rep-btn\.on\s*\{([^}]*)\}/g)];
+const darkRepOnBg = darkRepOnMatches.at(-1)?.[1]?.match(/background\s*:\s*([^;!}]+)/)?.[1]?.trim() || '';
+const hasSafeDarkBtn = /^#(4f46e5|4338ca|3730a3|312e81|6366f1|2563eb|1d4ed8|059669|047857)$/i.test(darkRepOnBg);
+const faintMatches = [...v2Css.matchAll(/:root\s*\{[^}]*--faint\s*:\s*(#[0-9a-fA-F]{6})/g)];
+const rootFaint = faintMatches.at(-1)?.[1] || '';
+const faintHexOk = (() => {
+  if (!rootFaint) return false;
+  const r = parseInt(rootFaint.slice(1, 3), 16) / 255;
+  const g = parseInt(rootFaint.slice(3, 5), 16) / 255;
+  const b = parseInt(rootFaint.slice(5, 7), 16) / 255;
+  const f = (c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const lum = 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  return (1.05 / (lum + 0.05)) >= 4.5;
+})();
+if (hasSafeDarkBtn && faintHexOk) ok('暗色激活态与 --faint 对比度守卫', `dark .rep-btn.on=${darkRepOnBg} · --faint=${rootFaint} (≥4.5:1)`);
+else fail('暗色激活态与 --faint 对比度守卫', `darkRepOnBg=${darkRepOnBg || '缺失'}, --faint=${rootFaint || '缺失'}（请保证 WCAG AA ≥4.5:1）`);
 
 // 6.5 correct 金字塔治理：单一真相源漂移检查 + 弹窗层级检查 + 禁 process.cwd() 检查
 import { UI_ASSETS, MCP_TOOL_NAMES } from '../lib/manifest.mjs';

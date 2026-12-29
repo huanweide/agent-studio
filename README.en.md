@@ -4,10 +4,10 @@
 
 # Agent Studio
 
-**Local-first infinite canvas, declarative Living Reports, and 17-tool MCP workspace for humans & AI agents — zero npm dependencies.**
+**Local-first infinite canvas, 100-item agent handoff blueprints, declarative Living Reports, and 17-tool MCP workspace for humans & AI agents — zero npm dependencies.**
 
 [![CI](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v2.0.0-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
+[![Release](https://img.shields.io/badge/Release-v2.1.0-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
 [![Node](https://img.shields.io/badge/Node-18%2B-059669?style=flat-square)](#-30-second-quickstart)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-4F46E5?style=flat-square)](#-honest-boundaries)
 [![MCP](https://img.shields.io/badge/MCP-17_Tools-2563EB?style=flat-square)](#-connect-any-mcp-agent)
@@ -54,6 +54,21 @@ All numbers below come directly from `node scripts/perf-protocol-test.mjs` (incl
 ---
 
 ## Feature Showcase
+
+### 0. 100-Item Agent Handoff Blueprints (New in v2.1.0)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/v21-handoff-100-zh.png" alt="100-Item Agent Handoff Blueprints: Game 25, Novel 25, Engineering 25, Multi-Agent Collab 25" />
+      <p><b>One source of truth (<code>lib/handoff-catalog.mjs</code>)</b> powering HTTP API, MCP <code>studio_report {op:"catalog"|"preset"}</code>, and the interactive UI across <b>Game Dev (G01–G25)</b>, <b>Novel Writing (N01–N25)</b>, <b>Engineering (E01–E25)</b>, and <b>Multi-Agent Collab (C01–C25)</b> — search, check off evidence, copy Markdown, or publish a live report in one click.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/v21-desk-study-zh.png" alt="Redesigned 3-column Study Desk with Knowledge Index, LaTeX Lesson, and AI Coach" />
+      <p><b>v2.1 Hardening & Polish</b>: redesigned 3-column Study Desk, true atomic batch rollback (events/assets/`ui.set` deferred + undefined `$ref` fail-fast), Windows `withFileLock` retry, SVG/demo CSP `sandbox` + CSRF `403`, streaming `ETag`/`304`/`Range`, WCAG AA dark mode (`6.29:1`), and zero-overflow `420px` mobile overflow menu.</p>
+    </td>
+  </tr>
+</table>
 
 ### 1. Declarative Living Reports (Goodbye Throwaway HTML)
 
@@ -180,8 +195,8 @@ Agent (17 MCP Tools / CLI) ── POST /batch  ──┘       │              
 ## Verification & Quality Gates
 
 ```bash
-npm run check           # 17 static/lint gates + 11 isolated E2E tests + CI verify
-npm run test:studio-ui  # Playwright real-browser regression (atlas, library srcdoc, i18n labels)
+npm run check           # 20 static/lint gates + 12 isolated E2E suites (incl. v2.1 security/locking/100-item blueprints) + CI verify
+npm run test:studio-ui  # Playwright real-browser regression (atlas, library srcdoc, 100-item blueprint, dark contrast ≥4.5:1, Esc)
 npm run doctor          # Local service & storage health check
 ```
 

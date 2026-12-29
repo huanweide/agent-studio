@@ -1,6 +1,6 @@
 ---
 name: agent-studio
-description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共用可视化工作台与学习区。当需要：展示多套可交互方案供对比选型、用拓扑连线+分区展示架构或进度、发布原生声明式活报告、沉淀带互动小效果的提示词概念图书馆、或让多 Agent 接手同一项目时触发。涵盖：自启动 8780 服务、MCP 17 工具操作协议（含 studio_batch / studio_report / studio_library）、SSE 实时推送、画布排版五步流、勾选流程台（无百分比）、红心批注结论与侧边栏打开。
+description: 使用「agent工作室」(http://127.0.0.1:8780/) 作为人机共用可视化工作台与学习区。当需要：展示多套可交互方案供对比选型、用拓扑连线+分区展示架构或进度、发布原生声明式活报告、按 100 项交接蓝图（游戏/小说/工程/协作）验收交接、沉淀带互动小效果的提示词概念图书馆、或让多 Agent 接手同一项目时触发。涵盖：自启动 8780 服务、MCP 17 工具操作协议（v2.1.0，含真原子 studio_batch / studio_report catalog|preset / studio_library）、SSE 实时推送、画布排版五步流、勾选流程台（无百分比）、红心批注结论与侧边栏打开。
 ---
 
 # agent工作室 · Agent 使用与侧边栏协同协议
@@ -102,24 +102,26 @@ node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
      ```
 2. MCP 入口优先级：① DSH 原生挂载的 `mcp__agent-studio__*` 工具（cordis.patch.yml 已配置，直接调用）；② 未挂载时走 `node mcp.mjs` 的 stdio JSON-RPC 或 HTTP `POST /api/projects/<pid>/agent`（同一套协议）。
 
-## 2. MCP 17 工具速查（正本见 `lib/manifest.mjs`）
+## 2. MCP 17 工具速查（v2.1.0 · 正本见 `lib/manifest.mjs`）
 
 | 工具 | 作用 |
 |---|---|
 | `studio_projects` / `studio_templates` / `studio_capabilities` | 查项目列表、6 套模板（`canvas/review/desk/flow/studio/study`）、全部动作参数 |
 | `studio_create_project` | 新建项目（默认 `demo: false` 不触发假状态机） |
 | `studio_ui` | 读机器可读屏幕清单（工作区/学习区分区、卡片、连线、批注红心状态、可用动作），**不要靠截图猜界面** |
-| `studio_upload` | 上传本地截图/图片（png/jpg/webp/svg，≤12MB）拿 `/p/<pid>/assets/…` 地址，挂到 `agent.report/agent.ask` 的 `shots:[url]` |
-| `studio_invoke` | 以 Agent 身份执行单条动作（见第 3 节；≥2 步优先用 `studio_batch`） |
-| `studio_batch` | ★ **原子批事务（1–60 步）**：一次往返、单次原子落盘、单次 SSE 广播、出错 100% 回滚；支持 `as:"k1"` 与 `"$k1"` 链式引用 |
-| `studio_report` | ★ **原生声明式活报告**（取代裸 HTML 报告）：`list/get/publish/patch/diff/decide/annotate`，内置 11 种交互区块，拍板与批注直连 `studio_feedback` |
-| `studio_library` | ★ **自增长提示词概念图书馆**：`list/get/upsert/mark`，跨项目去重合并、附离线可玩 `demoHtml` 小效果与一键复制标准提示词 |
+| `studio_upload` | 上传本地截图/图片（png/jpg/webp/svg，≤12MB；SVG 强制 `sandbox`+`nosniff`）拿 `/p/<pid>/assets/…` 地址，挂到 `agent.report/agent.ask` 的 `shots:[url]` |
+| `studio_invoke` | 以 Agent 身份执行单条动作（≥2 步优先用 `studio_batch`）；超 1200 字返回值自动转为合法 JSON `{truncated:true, preview, keys}` |
+| `studio_batch` | ★ **真原子批事务（1–60 步）**：一次往返、事件/资产/`ui.set` 统一延迟落盘、出错 100% 回滚不留幽灵事件或孤儿文件、未定义 `$ref` 400 fail-fast |
+| `studio_report` | ★ **原生声明式活报告 + 100 项交接蓝图**（取代裸 HTML 报告）：`list/get/publish/patch/diff/decide/annotate/catalog/preset`；`catalog` 查 `game/novel/engineering/collab` 各 25 项交接报告项，`preset` 直接生成可发布的报告区块；内置 11 种交互区块（`markdown` 支持完整排版）与字段级 Diff，拍板与批注直连 `studio_feedback` |
+| `studio_library` | ★ **自增长提示词概念图书馆**：`list/get/upsert/mark`，`upsert` 同时兼容数组 `items` 与单条词条对象，跨进程文件锁防并发丢失、别名冲突 409、附离线可玩 `demoHtml` 与一键插入画布 |
 | `studio_team` | 双工位任务协作（`list/claim/submit/accept/reject`） |
 | `studio_feedback` | **核心**：一次拿到人保留/否决、未处理批注线程、活报告拍板与批注；支持 `waitSeconds` 事件长连接唤醒（无忙等轮询） |
-| `studio_brief` | 生成给其他 Agent 快速接手的 Markdown 速览（含工作区产出 + 学习区讲义导图） |
+| `studio_brief` | 生成给其他 Agent 快速接手的 Markdown 速览（内部走 `?view=summary` 省上下文；新建空间前先传 `entryOnly: true` 读须知） |
 | `studio_open` | 推送导航信号切项目/聚焦卡片（`openView: true` 推全屏独立视图；不乱弹外部浏览器时传 `launchBrowser: false`） |
-| `studio_state` / `studio_export` | 读状态（推荐先传 `view="summary"` 省 99% 上下文，可选 `room/atlas/reports/full`） / 导出 `SPEC-OUT` Markdown |
+| `studio_state` / `studio_export` | 读状态（推荐先传 `view="summary"` 省 99% 上下文，可选 `room/atlas/reports/full`） / 导出 `SPEC-OUT` Markdown（默认只读，加 `?save=1` 才落盘） |
 | `studio_board` | ★ 同 `agent.mjs board` 一条龙：切屏 + 适应全板 + 白板截图 + 标注清单（参数 `project, room?, zone?, maxlen?, noShot?`） |
+
+> **里程碑 / 跨 Agent 交接协议（v2.1.0）**：在完成游戏、小说或软件工程里程碑准备交接给下一位 Agent 前，先调用 `studio_report {op:"catalog", domain:"game|novel|engineering|collab"}` 核对 **100 项交接蓝图**中的必备证据（特别是 P0 项），再调 `studio_report {op:"preset", domain}` 或直接 `publish` 发布可逐行拍板的活报告，严禁把「未验证」写成「已通过」。
 
 ## 3. 画布标准五步流（禁止无边乱放坐标）
 

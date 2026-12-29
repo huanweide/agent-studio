@@ -1,5 +1,6 @@
 import * as areas from './lib/shared-areas.mjs';
-import { publish, deltasSince, waitEvent, handleSse } from './lib/events-bus.mjs';
+import { publish, deltasSince, deltasSinceMeta, waitEvent, handleSse } from './lib/events-bus.mjs';
+import { queryHandoffCatalog, buildHandoffReportPreset } from './lib/handoff-catalog.mjs';
 import { runBatch } from './lib/batch.mjs';
 import { projectState } from './lib/projection.mjs';
 import { publishReport, patchReport, decideReport, annotateReport, diffReport, listReports, getReport, summarizeReportFeedback } from './lib/reports.mjs';
@@ -34,7 +35,7 @@ import { CAPABILITIES, capabilityCatalog } from './lib/capabilities.mjs';
 const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 function computeUiHash() {
   const h = crypto.createHash('sha256');
   for (const f of UI_ASSETS) {
@@ -233,7 +234,11 @@ function pushEvent(ctx, actor, action, text, ref, room) {
   };
   ctx.events.push(ev);
   if (ctx.events.length > 400) ctx.events.splice(0, ctx.events.length - 400);
-  fs.appendFileSync(pFiles(ctx.id).eventsFile, JSON.stringify(ev) + '\n', 'utf8');
+  if (ctx._tx?.active) {
+    ctx._tx.events.push(ev);
+  } else {
+    fs.appendFileSync(pFiles(ctx.id).eventsFile, JSON.stringify(ev) + '\n', 'utf8');
+  }
   return ev;
 }
 
@@ -788,7 +793,11 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       if (args.vp && Number.isFinite(Number(args.vp.w)) && Number.isFinite(Number(args.vp.h))) {
         u.vp = { w: clamp(Math.round(Number(args.vp.w)), 320, 4000), h: clamp(Math.round(Number(args.vp.h)), 320, 3000) };
       }
-      writeJson(pFiles(ctx.id).stateFile, st);
+      if (ctx._tx?.active) {
+        ctx._tx.touchedUi = true;
+      } else {
+        writeJson(pFiles(ctx.id).stateFile, st);
+      }
       result = { ui: u };
       return { ok: true, result, project: ctx.project, state: st };
     }
@@ -869,8 +878,10 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
           const htmlStr = String(args.html);
           if (Buffer.byteLength(htmlStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
           const fn = `pv_${id}.html`;
+          const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
           fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-          fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), htmlStr, 'utf8');
+          fs.writeFileSync(fullFn, htmlStr, 'utf8');
+          if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
           it.previewMode = 'html';
           it.assetFile = fn;
           it.asset = `/p/${ctx.id}/raw/${fn}`;
@@ -894,8 +905,10 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
           if (Buffer.byteLength(svgStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'SVG 源码超过 2MB 上限');
           if (!/<svg[\s>]/i.test(svgStr)) fail(400, 'svg 字段必须包含合法 <svg> 标签');
           const fn = `svg_${id}.svg`;
+          const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
           fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-          fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), svgStr, 'utf8');
+          fs.writeFileSync(fullFn, svgStr, 'utf8');
+          if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
           it.assetFile = fn;
           it.asset = `/p/${ctx.id}/assets/${fn}`;
           it.assetRev = 1;
@@ -2047,6 +2060,9 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       const db = args.deletedBefore !== undefined && args.deletedBefore !== null ? Number(args.deletedBefore) : undefined;
       if (db !== undefined && !Number.isFinite(db)) fail(400, 'deletedBefore 需为毫秒时间戳');
       const r = cleanupProjectState(st, { deletedBefore: db, keepAsks: args.keepAsks, tasksKeepDone: args.tasksKeepDone });
+      if (!r.changed && !r.purgedItems && !r.purgedMarks && !r.removedEdges && !r.prunedAsks) {
+        return { ok: true, result: { ...r, skippedWrite: true }, project: ctx.project, state: st };
+      }
       say(`一键清理：回收站卡片 ${r.purgedItems} · 批注 ${r.purgedMarks} · 连线 ${r.removedEdges} · 已处理确认 ${r.prunedAsks}`, null);
       result = r;
       break;
@@ -2105,7 +2121,12 @@ function recordActionError(pid, action, rawArgs, actor, e) {
     const proj = readJson(f.projectFile, null);
     if (proj) { proj.updatedAt = nowIso(); writeJson(f.projectFile, proj); }
     writeJson(f.stateFile, st);
-    cache.delete(pid);
+    // 就地更新缓存中的 notices，避免一次 4xx 就清掉整项目缓存引起冷读慢请求
+    const cached = cache.get(pid);
+    if (cached) {
+      cached.state.notices = st.notices;
+      if (proj) cached.project.updatedAt = proj.updatedAt;
+    }
     return { notice: n, explain: info.explain, hint: info.hint };
   } catch { return null; }
 }
@@ -2874,29 +2895,90 @@ function sendText(res, code, text, type = 'text/plain; charset=utf-8') {
   res.end(text);
 }
 function sendFile(res, file, req) {
-  fs.readFile(file, (err, buf) => {
-    if (err) return sendJson(res, 404, { error: '文件不存在' });
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return sendJson(res, 404, { error: '文件不存在' });
     const ext = path.extname(file).toLowerCase();
-    const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream' };
+    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'ETag': etag,
+      'Last-Modified': st.mtime.toUTCString(),
+      'Accept-Ranges': 'bytes',
+      'X-Content-Type-Options': 'nosniff',
+    };
+    if (ext === '.svg') {
+      headers['Content-Security-Policy'] = 'sandbox';
+    }
     if (ext === '.html' || ext === '.js' || ext === '.css') {
       headers['Cache-Control'] = 'no-store, no-cache, must-revalidate';
       headers['Pragma'] = 'no-cache';
     } else {
       headers['Cache-Control'] = 'no-cache';
     }
+    if (req && req.headers['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+    const range = req && req.headers.range;
+    if (range) {
+      const m = String(range).match(/^bytes=(\d*)-(\d*)$/);
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(st.size - 1, Number(m[2])) : st.size - 1;
+        if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < st.size) {
+          res.writeHead(206, {
+            ...headers,
+            'Content-Range': `bytes ${start}-${end}/${st.size}`,
+            'Content-Length': end - start + 1,
+          });
+          return fs.createReadStream(file, { start, end }).pipe(res);
+        }
+        res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
+        return res.end();
+      }
+    }
+    headers['Content-Length'] = st.size;
     res.writeHead(200, headers);
-    res.end(buf);
+    if (req && req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).pipe(res);
   });
+}
+function checkSameOriginWrite(req, res) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
+  const sfs = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (sfs === 'cross-site') {
+    sendJson(res, 403, { ok: false, error: '已拦截跨站写请求（Sec-Fetch-Site: cross-site）' });
+    return false;
+  }
+  const origin = req.headers.origin;
+  if (origin) {
+    try {
+      const ou = new URL(origin);
+      const isLocal = ou.hostname === '127.0.0.1' || ou.hostname === 'localhost' || ou.hostname === '[::1]';
+      if (!isLocal) {
+        sendJson(res, 403, { ok: false, error: '已拦截非法 Origin 写请求：' + origin });
+        return false;
+      }
+    } catch {
+      sendJson(res, 403, { ok: false, error: '非法 Origin 请求头' });
+      return false;
+    }
+  }
+  return true;
 }
 function renderStandaloneReportHtml(ctx, report) {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escHtml(report.title)} · 活报告</title>
 <link rel="stylesheet" href="/styles.css?v=${UI_HASH}">
 <link rel="stylesheet" href="/studio-v2.css?v=${UI_HASH}">
+<script>(function(){try{if(localStorage.getItem('studio.theme')==='dark')document.documentElement.classList.add('theme-dark');}catch{}})();</script>
 </head><body class="rep-standalone">
 <div id="rep-solo-root"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+<script src="/render-md.js?v=${UI_HASH}"></script>
+<script src="/i18n.js?v=${UI_HASH}"></script>
 <script src="/report-renderer.js?v=${UI_HASH}"></script>
-<script>window.StudioReports && window.StudioReports.mountStandalone(${JSON.stringify(ctx.id)}, ${JSON.stringify(report.id)});</script>
+<script>window.StudioToast=function(msg,ms){var el=document.getElementById('toast');if(!el)return;el.textContent=msg;el.classList.remove('hidden');clearTimeout(window.__soloT);window.__soloT=setTimeout(function(){el.classList.add('hidden');},ms||2600);};window.StudioReports && window.StudioReports.mountStandalone(${JSON.stringify(ctx.id)}, ${JSON.stringify(report.id)});</script>
 </body></html>`;
 }
 
@@ -2919,9 +3001,15 @@ function sendIndexHtml(res) {
 }
 function readBody(req, limit = 16 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    const chunks = []; let size = 0;
-    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new HttpError(413, '请求体过大')); req.destroy(); } else chunks.push(c); });
+    const chunks = []; let size = 0; let tooBig = false;
+    req.on('data', (c) => {
+      if (tooBig) return;
+      size += c.length;
+      if (size > limit) { tooBig = true; chunks.length = 0; }
+      else chunks.push(c);
+    });
     req.on('end', () => {
+      if (tooBig) return reject(new HttpError(413, `请求体超过上限（${Math.round(limit / 1024 / 1024)}MB）`));
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw.trim()) return resolve({});
       try { resolve(JSON.parse(raw)); } catch { reject(new HttpError(400, '请求体不是合法 JSON')); }
@@ -2976,18 +3064,22 @@ const server = http.createServer(async (req, res) => {
       catch(e){return sendJson(res,409,{error:e.message})}
       return sendJson(res,200,{project:ctx.project,state:ctx.state});
     }
+    if (!checkSameOriginWrite(req, res)) return;
     // ---- 静态 ----
-    if (req.method === 'GET' && (p === '/' || p === '/index.html')) return sendIndexHtml(res);
-    if (req.method === 'GET' && UI_STATIC_FILES.includes(p.slice(1))) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
-    if (req.method === 'GET' && /^\/(avatars|brand)\/[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp|svg)$/i.test(p)) {
-      return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)));
+    if ((req.method === 'GET' || req.method === 'HEAD') && (p === '/' || p === '/index.html')) {
+      if (req.method === 'HEAD') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(); }
+      return sendIndexHtml(res);
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && UI_STATIC_FILES.includes(p.slice(1))) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)), req);
+    if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(avatars|brand)\/[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp|svg)$/i.test(p)) {
+      return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)), req);
     }
     if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204); return res.end(); }
     let m;
-    if (req.method === 'GET' && (m = p.match(/^\/p\/([a-z0-9][a-z0-9-]*)\/assets\/([A-Za-z0-9._-]+)$/))) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && (m = p.match(/^\/p\/([a-z0-9][a-z0-9-]*)\/assets\/([A-Za-z0-9._-]+)$/))) {
       const pid = m[1], name = m[2];
       if (name.includes('..')) return sendJson(res, 400, { error: 'bad file' });
-      return sendFile(res, path.join(projectDir(pid), 'assets', name));
+      return sendFile(res, path.join(projectDir(pid), 'assets', name), req);
     }
     if (req.method === 'GET' && (m = p.match(/^\/p\/([a-z0-9][a-z0-9-]*)\/raw\/([A-Za-z0-9._-]+)$/))) {
       const pid = m[1], name = m[2];
@@ -3027,11 +3119,27 @@ const server = http.createServer(async (req, res) => {
       if (!term || !term.demoHtml) return sendJson(res, 404, { error: '找不到互动小效果' });
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;",
+        'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;",
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store',
       });
       return res.end(term.demoHtml);
+    }
+    // ---- 100 种项目交接 Agent 报告蓝图库 API ----
+    if (p === '/api/handoff-catalog' && req.method === 'GET') {
+      return sendJson(res, 200, {
+        ok: true,
+        ...queryHandoffCatalog({
+          domain: u.searchParams.get('domain') || '',
+          q: u.searchParams.get('q') || '',
+          severity: u.searchParams.get('severity') || '',
+        }),
+      });
+    }
+    if ((m = p.match(/^\/api\/handoff-catalog\/preset\/([a-z]+)$/)) && (req.method === 'GET' || req.method === 'POST')) {
+      const body = req.method === 'POST' ? await readBody(req) : {};
+      const ids = Array.isArray(body.ids) ? body.ids : (u.searchParams.get('ids') || '').split(',').filter(Boolean);
+      return sendJson(res, 200, buildHandoffReportPreset(m[1], { ids, title: body.title || undefined }));
     }
     // ---- 自增长提示词图书馆 API ----
     if (p === '/api/library' && req.method === 'GET') {
@@ -3061,7 +3169,7 @@ const server = http.createServer(async (req, res) => {
           if (!item) return sendJson(res, 404, { error: '找不到词条：' + tid });
           return sendJson(res, 200, { ok: true, item });
         } catch (err) {
-          return sendJson(res, 400, { ok: false, error: err.message });
+          return sendJson(res, err.status || 400, { ok: false, error: err.message });
         }
       }
       if (req.method === 'DELETE') {
@@ -3167,14 +3275,25 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/capabilities' && req.method === 'GET') {
       return sendJson(res, 200, { capabilities: capabilityCatalog(), tools: TOOLS });
     }
+    if (p === '/api/projects' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, projects: listProjects() });
+    }
     if (p === '/api/projects' && req.method === 'POST') {
       const b = await readBody(req);
       const actor = b.asAgent ? { kind: 'agent', name: b.author || 'Agent' } : { kind: 'human', name: studio.owner };
       const ctx = createProject({ name: b.name, template: b.template, description: b.description }, actor);
       return sendJson(res, 201, { ok: true, project: ctx.project, state: ctx.state, location: makeLocation(ctx.id, ctx.state.ui.activeRoom) });
     }
-    if ((m = p.match(/^\/api\/projects\/([a-z0-9][a-z0-9-]*)(?:\/(state|ui|action|agent|events|export|upload|feedback|brief|assistant|stream|delta|batch|reports))?(?:\/([A-Za-z0-9_-]+))?(?:\/(diff))?$/))) {
+    if ((m = p.match(/^\/api\/projects\/([a-z0-9][a-z0-9-]*)(?:\/(state|ui|action|agent|events|export|upload|feedback|brief|assistant|stream|delta|batch|reports|rooms))?(?:\/([A-Za-z0-9_-]+))?(?:\/(diff))?$/))) {
       const pid = m[1], sub = m[2] || '', subId = m[3] || '', subTail = m[4] || '';
+      if (!sub && req.method === 'GET') {
+        const ctx = loadProject(pid);
+        return sendJson(res, 200, { ok: true, project: ctx.project, ...projectState(ctx.project, ctx.state, { view: 'summary' }) });
+      }
+      if (sub === 'rooms' && req.method === 'GET') {
+        const ctx = loadProject(pid);
+        return sendJson(res, 200, { ok: true, projectId: pid, rooms: ctx.state.rooms.map((r) => ({ id: r.id, name: r.name, kind: r.kind, section: r.section || 'work', itemCount: (r.items || []).filter((i) => !i.deleted).length, docCount: (r.docs || []).length })) });
+      }
       if (sub === 'stream' && req.method === 'GET') {
         const ctx = loadProject(pid);
         return handleSse(req, res, pid, { rev: ctx.state.meta.rev, uiSeq: ctx.state.ui?.seq || 0, uiHash: UI_HASH });
@@ -3182,7 +3301,7 @@ const server = http.createServer(async (req, res) => {
       if (sub === 'delta' && req.method === 'GET') {
         const ctx = loadProject(pid);
         const sinceRev = Number(u.searchParams.get('sinceRev') || 0);
-        return sendJson(res, 200, { ok: true, rev: ctx.state.meta.rev, deltas: deltasSince(pid, sinceRev) });
+        return sendJson(res, 200, { ok: true, ...deltasSinceMeta(pid, sinceRev, ctx.state.meta.rev) });
       }
       if (sub === 'batch' && req.method === 'POST') {
         const b = await readBody(req);
@@ -3196,9 +3315,13 @@ const server = http.createServer(async (req, res) => {
           actor,
           fail,
           execOne: (actName, actArgs, actActor) => invoke(pid, actName, actArgs, actActor, { deferCommit: true }).result,
-          finalize: ({ count, elapsedMs }) => {
+          finalize: ({ count, elapsedMs, tx }) => {
             ctx.state.meta.rev += 1;
             ctx.state.meta.updatedAt = nowIso();
+            if (tx && tx.events.length) {
+              const chunk = tx.events.map((ev) => JSON.stringify(ev) + '\n').join('');
+              fs.appendFileSync(pFiles(pid).eventsFile, chunk, 'utf8');
+            }
             saveCtx(ctx);
             publish(pid, 'state', { rev: ctx.state.meta.rev, uiSeq: ctx.state.ui?.seq || 0, action: 'studio.batch', actor: actor.name, count, elapsedMs });
             return { rev: ctx.state.meta.rev };
@@ -3285,10 +3408,12 @@ const server = http.createServer(async (req, res) => {
       if (sub === 'export' && req.method === 'GET') {
         const ctx = loadProject(pid);
         const md = buildSpecOut(ctx);
-        try {
-          fs.mkdirSync(pFiles(pid).exportsDir, { recursive: true });
-          fs.writeFileSync(path.join(pFiles(pid).exportsDir, `SPEC-OUT-${pid}.md`), md, 'utf8');
-        } catch (e) { console.error('export write failed:', e.message); }
+        if (u.searchParams.get('save') === '1') {
+          try {
+            fs.mkdirSync(pFiles(pid).exportsDir, { recursive: true });
+            fs.writeFileSync(path.join(pFiles(pid).exportsDir, `SPEC-OUT-${pid}.md`), md, 'utf8');
+          } catch (e) { console.error('export write failed:', e.message); }
+        }
         return sendText(res, 200, md, 'text/markdown; charset=utf-8');
       }
       if (sub === 'feedback' && req.method === 'GET') {
@@ -3312,7 +3437,7 @@ const server = http.createServer(async (req, res) => {
         return sendText(res, 200, md, 'text/markdown; charset=utf-8');
       }
       if (sub === 'upload' && req.method === 'POST') {
-        const b = await readBody(req);
+        const b = await readBody(req, 18 * 1024 * 1024);
         const mm = String(b.dataUrl || '').match(/^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,(.+)$/);
         if (!mm) return sendJson(res, 400, { error: '只接受 png / jpeg / gif / webp / svg 的 dataUrl' });
         const ext = { png: 'png', jpeg: 'jpg', gif: 'gif', webp: 'webp', 'svg+xml': 'svg' }[mm[1]];
@@ -3326,7 +3451,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, url: `/p/${pid}/assets/${fn}`, bytes: buf.length });
       }
     }
-    return sendJson(res, 404, { error: '接口不存在：' + req.method + ' ' + p });
+    return sendJson(res, 404, {
+      error: '接口不存在：' + req.method + ' ' + p,
+      hint: '常用端点：GET /api/projects、GET /api/studio、GET /api/projects/:pid/state?view=summary、GET /api/projects/:pid/rooms、GET /api/handoff-catalog、GET /api/library',
+    });
   } catch (e) {
     const code = e instanceof HttpError ? e.status : 500;
     lastErrMsg = e.message || String(e);

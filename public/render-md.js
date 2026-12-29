@@ -8,8 +8,9 @@
     let s = String(svgRaw || '').trim();
     s = s.replace(/<script[\s\S]*?<\/script>/gi, '');
     s = s.replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '');
+    s = s.replace(/<(?:iframe|object|embed|animate|set)\b[^>]*\/?>/gi, '');
     s = s.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-    s = s.replace(/(?:href|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '');
+    s = s.replace(/(?:href|xlink:href)\s*=\s*(?:"\s*(?:javascript|vbscript|data):[^"]*"|'\s*(?:javascript|vbscript|data):[^']*'|[^"'\s>]*&#\d+;[^"'\s>]*)/gi, '');
     return s;
   }
 
@@ -22,7 +23,7 @@
     infty: '∞', sum: '∑', prod: '∏', int: '∫', partial: '∂', nabla: '∇',
     pm: '±', mp: '∓', times: '×', cdot: '·', div: '÷', ast: '∗',
     le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠', approx: '≈', equiv: '≡', sim: '∼',
-    to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐', leftrightarrow: '↔', mapsto: '↦',
+    to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐', leftrightarrow: '↔', mapsto: '↦', implies: '⇒', iff: '⇔', impliedby: '⇐',
     in: '∈', notin: '∉', subset: '⊂', subseteq: '⊆', cup: '∪', cap: '∩', forall: '∀', exists: '∃',
     ldots: '…', cdots: '⋯', vdots: '⋮', ddots: '⋱', therefore: '∴', because: '∵',
     angle: '∠', perp: '⊥', parallel: '∥', degree: '°', circ: '°', prime: '′',
@@ -108,8 +109,9 @@
   }
 
   function texToHtml(raw) {
-    // Only mask/unmask escaped underscores \_ at the outer boundary so nested calls don't re-parse restored underscores
-    const masked = String(raw || '').trim().replace(/\\_/g, '\x00US\x00');
+    // 入口强制转义尖括号防止任意参数（如 \vec{<img ...>}、x^{<img ...>}）造成 XSS；同时兼容已被外层 esc() 转义过的字符串
+    const safe = String(raw || '').trim().replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const masked = safe.replace(/\\_/g, '\x00US\x00');
     return texToHtmlInner(masked).replace(/\x00US\x00/g, '_');
   }
 

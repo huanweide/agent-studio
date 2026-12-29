@@ -75,25 +75,27 @@
       </button>
     </div>
     <div class="tb-right">
-      <button id="btn-cmdk" class="tb-pill cmdk-pill" title="全局命令面板（Ctrl+K）：秒跳项目、空间、活报告、提示词概念">
+      <button id="btn-cmdk" class="tb-pill cmdk-pill" title="全局命令面板（Ctrl+K）：秒跳项目、空间、活报告、100 项交接蓝图、提示词概念" aria-label="全局搜索">
+        <svg class="cmdk-ic" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <span>搜索</span><kbd>Ctrl K</kbd>
       </button>
-      <button id="btn-reports" class="tb-pill rep-pill" title="活报告工作台：原生声明式交互报告、拍板与版本 Diff">
+      <button id="btn-reports" class="tb-pill rep-pill tb-foldable" title="活报告工作台 & 100 项交接蓝图库">
         <span>活报告</span><b id="btn-reports-n"></b>
       </button>
-      <button id="btn-library" class="tb-pill lib-pill" title="自增长提示词概念图书馆（含玻璃态/悬浮态/渐进式披露等互动小效果）">
+      <button id="btn-library" class="tb-pill lib-pill tb-foldable" title="自增长提示词概念图书馆（含玻璃态/悬浮态/渐进式披露等互动小效果）">
         <span>提示词库</span><b id="btn-library-n"></b>
       </button>
-      <button id="btn-mindmap" class="tb-pill mm-pill" title="思维导图查看器：大字号、高对比度、滚轮向中心缩放、一键展开收起">
+      <button id="btn-mindmap" class="tb-pill mm-pill tb-foldable" title="思维导图查看器：大字号、高对比度、滚轮向中心缩放、一键展开收起">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5.5" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="19" cy="18.5" r="2.2"/><path d="M7.2 11.2l9.6-4.8M7.2 12h9.6M7.2 12.8l9.6 4.8"/></svg>
         <span>思维导图</span>
       </button>
-      <button id="btn-lang" class="tb-pill lang-pill" title="Switch English / 切换中文" aria-label="切换语言">EN</button>
-      <button id="btn-theme" class="tb-pill theme-pill" title="切换深空黑青 / 暖纸浅色风格" aria-label="切换主题">🌙</button>
-      <button id="btn-outputs" class="tb-pill" title="产出总览：谁做了什么，一眼看清">
+      <button id="btn-lang" class="tb-pill lang-pill tb-foldable" title="Switch English / 切换中文" aria-label="切换语言">EN</button>
+      <button id="btn-theme" class="tb-pill theme-pill tb-foldable" title="切换深空黑青 / 暖纸浅色风格" aria-label="切换主题">🌙</button>
+      <button id="btn-outputs" class="tb-pill tb-foldable" title="产出总览：谁做了什么，一眼看清">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="7" height="7" rx="1.6"/><rect x="13.5" y="4" width="7" height="7" rx="1.6"/><rect x="3.5" y="13" width="7" height="7" rx="1.6"/><path d="M14 16.5h6M17 13.5v6"/></svg>
         <span>产出</span><b id="btn-outputs-n"></b>
       </button>
+      <button id="btn-tb-more" class="tb-pill tb-more-btn" title="更多工具" aria-label="更多工具" aria-expanded="false">⋯</button>
       <div id="agent-strip" class="float"></div>
     </div>
   </header>

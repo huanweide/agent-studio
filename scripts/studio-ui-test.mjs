@@ -296,8 +296,41 @@ try {
   await page.click('#lib-close');
   await page.waitForFunction(() => document.getElementById('library-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
 
+  // v2.1 行为回归：100 项交接蓝图库 + 暗色活报告激活态对比度 ≥4.5:1 + Esc 关闭弹窗
+  await agentAct(pid, 'report.publish', {
+    title: 'UI回归活报告',
+    blocks: [{ id: 'bk1', type: 'callout-verdict', title: '结论', level: 'success', text: '**加粗验证** 与 `code` 标签' }],
+  }, '青砖');
+  await page.click('#btn-reports');
+  await page.waitForSelector('#report-panel:not(.hidden) .rep-block');
+  await page.evaluate(() => document.documentElement.classList.add('theme-dark'));
+  const repCheck = await page.evaluate(() => {
+    const lum = (rgb) => {
+      const m = String(rgb || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      if (!m) return null;
+      const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(+m[1]) + 0.7152 * f(+m[2]) + 0.0722 * f(+m[3]);
+    };
+    const btn = document.querySelector('.rep-tools .rep-btn.on');
+    const cs = btn ? getComputedStyle(btn) : null;
+    const l1 = cs ? lum(cs.backgroundColor) : null;
+    const l2 = cs ? lum(cs.color) : null;
+    const ratio = (l1 !== null && l2 !== null) ? (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05) : 0;
+    const mdHasBold = !!document.querySelector('.rep-md strong');
+    return { ratio: Math.round(ratio * 100) / 100, mdHasBold };
+  });
+  assert.ok(repCheck.ratio >= 4.5, `暗色活报告激活态按钮对比度不足 4.5:1，实得 ${repCheck.ratio}`);
+  assert.ok(repCheck.mdHasBold, '活报告 markdown 区块应将 **加粗** 渲染为 <strong>');
+  await page.click('[data-open-catalog]');
+  await page.waitForSelector('.cat-grid .cat-card');
+  const catCnt = await page.locator('.cat-card').count();
+  assert.equal(catCnt, 100, `100 项交接蓝图库应渲染 100 张卡，实得 ${catCnt}`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.getElementById('report-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
+  await page.evaluate(() => document.documentElement.classList.remove('theme-dark'));
+
   assert.deepEqual(errors, [], '页面不应有 JS 报错：' + errors.join('; '));
-  console.log('PASS studio-ui-test: 在场条 / 工位卡 / 署名 / 产出总览 / 报告归属 / 空间融合 / 架构图谱 / 提示词图书馆（srcdoc+中文标签）');
+  console.log('PASS studio-ui-test: 在场条 / 工位卡 / 署名 / 产出总览 / 报告归属 / 空间融合 / 架构图谱 / 提示词图书馆 / 100项交接蓝图 / 暗色对比度+Esc');
 } catch (e) {
   failed = e;
   console.error('FAIL studio-ui-test:', e.message);

@@ -22,8 +22,8 @@ const TOOLS = [
   { name: 'studio_ui', description: 'Read machine-readable screen manifest: active room, camera, selection, room summaries (work/learn), and available controls.', inputSchema: { type: 'object', properties: { project: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_invoke', description: 'Invoke a single unified action as an Agent (call studio_capabilities first for args). For 2+ ops use studio_batch instead. Supports canvas items/edges/zones/arrange, docs, checklist flow, atlas, notices, learning gate, reports (report.*), and prompt library (library.*).', inputSchema: { type: 'object', properties: { project: { type: 'string' }, action: { type: 'string' }, args: { type: 'object' }, author: { type: 'string' } }, required: ['project', 'action'] } },
   { name: 'studio_batch', description: 'Atomic transactional batch (1-60 ops): single HTTP round-trip, single disk write, single SSE push, full rollback on error. Set "as":"k1" on an op to reference its created ID later as "$k1".', inputSchema: { type: 'object', properties: { project: { type: 'string' }, ops: { type: 'array', items: { type: 'object', properties: { as: { type: 'string' }, action: { type: 'string' }, args: { type: 'object' } }, required: ['action'] } }, author: { type: 'string' } }, required: ['project', 'ops'] } },
-  { name: 'studio_report', description: 'Declarative Living Report (replaces raw HTML reports). op=list|get|publish|patch|diff|decide|annotate. Built-in blocks: kpi-strip, compare-table, diff-viewer, timeline-flow, evidence-grid, interactive-chart, callout-verdict, param-sandbox, code-spotlight, decision-gate, markdown.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, op: { type: 'string', enum: ['list', 'get', 'publish', 'patch', 'diff', 'decide', 'annotate'] }, id: { type: 'string' }, reportId: { type: 'string' }, roomId: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, blocks: { type: 'array' }, blockId: { type: 'string' }, block: { type: 'object' }, rowId: { type: 'string' }, verdict: { type: 'string' }, text: { type: 'string' }, note: { type: 'string' }, from: { type: 'number' }, to: { type: 'number' }, placeCard: { type: 'boolean' }, author: { type: 'string' } }, required: ['project', 'op'] } },
-  { name: 'studio_library', description: 'Cross-project self-growing Prompt Concept Library (with interactive offline mini-demos). op=list|get|upsert|mark. Use upsert after /reframe to save term, en, group, oneLiner, everyday, promptTemplate, confusedWith, and optional demoHtml.', inputSchema: { type: 'object', properties: { op: { type: 'string', enum: ['list', 'get', 'upsert', 'mark'] }, q: { type: 'string' }, group: { type: 'string' }, mastery: { type: 'string', enum: ['new', 'practicing', 'mastered'] }, id: { type: 'string' }, items: { type: 'array' }, notes: { type: 'string' }, author: { type: 'string' } }, required: ['op'] } },
+  { name: 'studio_report', description: 'Declarative Living Report (replaces raw HTML reports). op=list|get|publish|patch|diff|decide|annotate|catalog|preset. catalog queries the 100-item handoff checklist (game/novel/engineering/collab); preset builds ready-to-publish report blocks.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, op: { type: 'string', enum: ['list', 'get', 'publish', 'patch', 'diff', 'decide', 'annotate', 'catalog', 'preset'] }, domain: { type: 'string', enum: ['all', 'game', 'novel', 'engineering', 'collab'] }, q: { type: 'string' }, severity: { type: 'string' }, id: { type: 'string' }, reportId: { type: 'string' }, roomId: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, blocks: { type: 'array' }, blockId: { type: 'string' }, block: { type: 'object' }, rowId: { type: 'string' }, verdict: { type: 'string' }, choice: { type: 'string' }, text: { type: 'string' }, note: { type: 'string' }, from: { type: 'number' }, to: { type: 'number' }, placeCard: { type: 'boolean' }, author: { type: 'string' } }, required: ['op'] } },
+  { name: 'studio_library', description: 'Cross-project self-growing Prompt Concept Library (with interactive offline mini-demos). op=list|get|upsert|mark. upsert accepts either items:[...] or a single term object.', inputSchema: { type: 'object', properties: { op: { type: 'string', enum: ['list', 'get', 'upsert', 'mark'] }, q: { type: 'string' }, group: { type: 'string' }, mastery: { type: 'string', enum: ['new', 'practicing', 'mastered'] }, id: { type: 'string' }, items: { type: 'array' }, term: { type: 'string' }, en: { type: 'string' }, aliases: { type: 'array' }, oneLiner: { type: 'string' }, everyday: { type: 'string' }, promptTemplate: { type: 'string' }, confusedWith: { type: 'string' }, whenToUse: { type: 'string' }, demoHtml: { type: 'string' }, notes: { type: 'string' }, author: { type: 'string' } }, required: ['op'] } },
   { name: 'studio_feedback', description: 'Fetch human feedback (kept/rejected items, open marks, reviews, living report decisions & annotations). Supports event-driven waitSeconds (0-20) and sinceRev without polling.', inputSchema: { type: 'object', properties: { waitSeconds: { type: 'integer', minimum: 0, maximum: 20 }, sinceRev: { type: 'integer' }, project: { type: 'string' } }, required: ['project'] } },
   { name: 'studio_brief', description: 'Before room.create, use entryOnly to read project guide, shared areas and active agreements. Otherwise get full handoff.', inputSchema: { type: 'object', properties: { project: { type: 'string' },entryOnly:{type:'boolean'} }, required: ['project'] } },
   { name: 'studio_open', description: 'Reuse the existing project and sidebar. Once per meaningful milestone focus a tested result or comparison, not progress logs; set openView=true for standalone view link, launchBrowser=true to open OS browser.', inputSchema: { type: 'object', properties: { project: { type: 'string' }, roomId: { type: 'string' }, itemId: { type: 'string' }, docId: { type: 'string' }, openView: { type: 'boolean' }, launchBrowser: { type: 'boolean' }, message: { type: 'string' } }, required: ['project'] } },
@@ -109,7 +109,11 @@ async function call(name, a = {}) {
       const p = await resolve(a.project);
       const j = await http('POST', `/api/projects/${p.id}/agent`, { action: a.action, args: a.args || {}, author: a.author || AUTHOR });
       const loc = j.result && j.result.location ? `\nlocation: ${JSON.stringify(j.result.location)}` : '';
-      return `✓ ${a.action} 已执行${loc}\nresult: ${JSON.stringify(j.result).slice(0, 1200)}`;
+      const rawRes = JSON.stringify(j.result ?? null);
+      const resStr = rawRes.length > 1200
+        ? JSON.stringify({ ok: true, truncated: true, totalChars: rawRes.length, keys: j.result && typeof j.result === 'object' ? Object.keys(j.result) : [], preview: rawRes.slice(0, 720) })
+        : rawRes;
+      return `✓ ${a.action} 已执行${loc}\nresult: ${resStr}`;
     }
     case 'studio_batch': {
       const p = await resolve(a.project);
@@ -117,19 +121,32 @@ async function call(name, a = {}) {
       return `✓ studio_batch 完成 ${j.count} 步（${j.elapsedMs}ms，单次落盘 rev=${j.rev}）\nrefs: ${JSON.stringify(j.refs)}`;
     }
     case 'studio_report': {
-      const p = await resolve(a.project);
       const op = a.op || 'list';
+      if (op === 'catalog') {
+        const qs = new URLSearchParams();
+        if (a.domain) qs.set('domain', a.domain);
+        if (a.q) qs.set('q', a.q);
+        if (a.severity) qs.set('severity', a.severity);
+        return JSON.stringify(await http('GET', `/api/handoff-catalog${qs.toString() ? '?' + qs : ''}`), null, 2);
+      }
+      if (op === 'preset') {
+        return JSON.stringify(await http('GET', `/api/handoff-catalog/preset/${encodeURIComponent(a.domain || 'collab')}`), null, 2);
+      }
+      const p = await resolve(a.project);
       if (op === 'list') return JSON.stringify(await http('GET', `/api/projects/${p.id}/reports`), null, 2);
       if (op === 'get') return JSON.stringify(await http('GET', `/api/projects/${p.id}/reports/${encodeURIComponent(a.reportId || a.id || '')}`), null, 2);
       if (op === 'diff') {
         const qs = new URLSearchParams();
-        if (a.from) qs.set('from', String(a.from));
-        if (a.to) qs.set('to', String(a.to));
+        if (a.from !== undefined && a.from !== null) qs.set('from', String(a.from));
+        if (a.to !== undefined && a.to !== null) qs.set('to', String(a.to));
         return JSON.stringify(await http('GET', `/api/projects/${p.id}/reports/${encodeURIComponent(a.reportId || a.id || '')}/diff${qs.toString() ? '?' + qs : ''}`), null, 2);
       }
       const actionMap = { publish: 'report.publish', patch: 'report.patch', decide: 'report.decide', annotate: 'report.annotate' };
       if (!actionMap[op]) throw new Error('未知 report op: ' + op);
-      const j = await http('POST', `/api/projects/${p.id}/agent`, { action: actionMap[op], args: a, author: a.author || AUTHOR });
+      const allowKeys = ['id', 'reportId', 'roomId', 'title', 'summary', 'blocks', 'blockId', 'block', 'rowId', 'verdict', 'choice', 'text', 'note', 'placeCard', 'versionNote'];
+      const fwd = {};
+      for (const k of allowKeys) if (a[k] !== undefined) fwd[k] = a[k];
+      const j = await http('POST', `/api/projects/${p.id}/agent`, { action: actionMap[op], args: fwd, author: a.author || AUTHOR });
       return JSON.stringify(j.result, null, 2);
     }
     case 'studio_library': {
@@ -142,7 +159,16 @@ async function call(name, a = {}) {
         return JSON.stringify(await http('GET', `/api/library${qs.toString() ? '?' + qs : ''}`), null, 2);
       }
       if (op === 'get') return JSON.stringify(await http('GET', `/api/library/${encodeURIComponent(a.id || '')}`), null, 2);
-      if (op === 'upsert') return JSON.stringify(await http('POST', '/api/library/upsert', { items: a.items || [], author: a.author || AUTHOR }), null, 2);
+      if (op === 'upsert') {
+        const items = Array.isArray(a.items) && a.items.length
+          ? a.items
+          : (a.term ? [{
+            id: a.id, term: a.term, en: a.en, group: a.group, aliases: a.aliases,
+            oneLiner: a.oneLiner, everyday: a.everyday, promptTemplate: a.promptTemplate,
+            confusedWith: a.confusedWith, whenToUse: a.whenToUse, demoHtml: a.demoHtml, notes: a.notes,
+          }] : []);
+        return JSON.stringify(await http('POST', '/api/library/upsert', { items, author: a.author || AUTHOR }), null, 2);
+      }
       if (op === 'mark') return JSON.stringify(await http('PATCH', `/api/library/${encodeURIComponent(a.id || '')}`, { mastery: a.mastery, notes: a.notes }), null, 2);
       throw new Error('未知 library op: ' + op);
     }
@@ -161,12 +187,9 @@ async function call(name, a = {}) {
       const p = await resolve(a.project);
       if(a.entryOnly) return entryText(p);
       const r = await fetch(`${BASE}/api/projects/${p.id}/brief`);
-      const {state} = await http('GET', '/api/projects/'+p.id+'/state');
-      const pending = (state.tasks || []).filter(t=>t.status==='open').map(t=>{
-        const row = taskRows(state,{id:t.to}).find(x=>x.id===t.id);
-        return '- ['+row.stage+'] '+row.id+' · '+row.from+' → '+row.to+' · '+row.title+(row.ref?' · '+row.ref:'');
-      });
-      return ['工作室 '+BASE+' · 项目 '+p.id, '共创任务（studio_team）', ...pending.length ? pending : ['暂无待办'], '', await r.text()].join('\n');
+      const summary = await http('GET', '/api/projects/' + p.id + '/state?view=summary');
+      const tasks = summary.openTasks || [];
+      return ['工作室 ' + BASE + ' · 项目 ' + p.id, '共创任务（studio_team）', ...tasks.length ? tasks.map((t) => `- [${t.stage || 'open'}] ${t.id} · ${t.from || ''} → ${t.to || ''} · ${t.title}`) : ['暂无待办'], '', await r.text()].join('\n');
     }
     case 'studio_open': {
       const p = await resolve(a.project);
@@ -217,7 +240,7 @@ async function handleLine(line) {
   if (method === 'notifications/initialized' || method === 'notifications/cancelled' || id === undefined) return; // 通知不回
   try {
     if (method === 'initialize') {
-      return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'agent-studio', version: '2.0.0' } } });
+      return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'agent-studio', version: '2.1.0' } } });
     }
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
     if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });

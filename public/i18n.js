@@ -113,6 +113,43 @@
     '流程台': 'Checklist Flow',
     '架构与导图': 'Architecture Map',
     '讲义与说明': 'Study Notes',
+    '评审记录': 'Reviews',
+    '整理': 'Tidy',
+    '一键清理': 'Clean up',
+    '清停用': 'Purge',
+    '定时清理': 'Schedule',
+    '发送 ↵': 'Send ↵',
+    '全部展开': 'Expand all',
+    '收起分支': 'Collapse',
+    '适应一屏': 'Fit view',
+    '视角': 'View',
+    '整板': 'Board',
+    '整理布局': 'Auto layout',
+    '顺手留的批注': 'Notes',
+    '回收站': 'Trash',
+    '画布': 'Canvas',
+    '文档': 'Doc',
+    '流程': 'Flow',
+    '工作中': 'Working',
+    '待命': 'Idle',
+    '负责': 'Owns',
+    '详情': 'Details',
+    '定位卡片': 'Locate',
+    '更多 ▾': 'More ▾',
+    '共享冲突': 'Shared',
+    'Agent 间沟通与记录': 'Agent Messages',
+    '系统提醒与报错日志': 'System Notices',
+    '后端': 'Backend',
+    '前端': 'Frontend',
+    '通用': 'General',
+    '场景交互': 'Interaction',
+    '100 项交接蓝图库': '100 Handoff Blueprints',
+    '仅看未决': 'Undecided',
+    '复制 MD': 'Copy MD',
+    '编辑': 'Edit',
+    '删除': 'Delete',
+    '＋ 插入画布便签': '+ Insert to Canvas',
+    '⋯': '⋯',
   };
 
   const PLACEHOLDERS = {
@@ -127,8 +164,11 @@
     [/^已掌握 (\d+)\/(\d+)$/, 'Mastered $1/$2'],
     [/^(\d+) 份原生声明式活报告$/, '$1 declarative Living Reports'],
     [/^版本 v(\d+) · 作者 ([^·]+) · (\d+) 个原生区块$/, 'v$1 · by $2 · $3 native blocks'],
-    [/^v(\d+) · (\d+) 块 · (\d+) 拍板$/, 'v$1 · $2 blocks · $3 decisions'],
+    [/^v(\d+) · (\d+) 块 · (\d+) 拍板$/, (_, v, b, d) => `v${v} · ${b} blocks · ${d} ${Number(d) === 1 ? 'decision' : 'decisions'}`],
+    [/^(\d+) 位 · (\d+) 开工$/, '$1 agents · $2 active'],
+    [/^工作区 · (\d+) 卡$/, 'Work · $1 cards'],
     [/^收录\/引用 (\d+) 次$/, 'refs $1'],
+    [/^共 (\d+) 条提示词概念 · (\d+) 个含互动演示 · 跨项目自增长$/, '$1 concepts · $2 with live demos · cross-project'],
     [/^(\d+) 卡$/, '$1 cards'],
     [/^拖动滑块看模糊度.*$/, 'Drag blur slider and compare Glassmorphism vs plain opacity'],
     [/^把鼠标放到右边卡片上.*$/, 'Hover the right card to feel elevation & shadow spread'],
@@ -193,10 +233,16 @@
     raf = requestAnimationFrame(() => { raf = 0; applyTree(document.body); });
   }
 
+  const listeners = new Set();
   function setLang(next) {
     lang = next === 'en' ? 'en' : 'zh';
     try { localStorage.setItem('studio.lang', lang); } catch { /* ignore */ }
     applyTree(document.body);
+    for (const fn of listeners) { try { fn(lang); } catch { /* ignore */ } }
+  }
+  function onChange(fn) {
+    if (typeof fn === 'function') listeners.add(fn);
+    return () => listeners.delete(fn);
   }
 
   function init() {
@@ -209,6 +255,14 @@
     obs.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
+  function t(zh, en, vars) {
+    let out = lang === 'en' ? (en || EXACT[zh] || zh) : zh;
+    if (vars && typeof vars === 'object') {
+      for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v));
+    }
+    return out;
+  }
+
   document.addEventListener('DOMContentLoaded', init);
-  window.StudioI18n = { getLang: () => lang, setLang, apply: () => applyTree(document.body) };
+  window.StudioI18n = { getLang: () => lang, setLang, onChange, apply: () => applyTree(document.body), t };
 })();

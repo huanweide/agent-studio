@@ -21,7 +21,7 @@
   const storedPanel = (() => { try { return localStorage.getItem('studio.panel.v2'); } catch { return null; } })();
   let panelOpen = storedPanel === '1';
   let drag = null, pan = null, marq = null, connectFrom = null, spaceDown = false, interactiveItemId = null;
-  let comp = null, popId = null, popAt = null, agentPopId = null, drawerOpen = false, modalOpen = false, lbItem = null;
+  let comp = null, popId = null, popAt = null, agentPopId = null, drawerOpen = false, drawerMode = 'closed', modalOpen = false, lbItem = null;
   let railClosed = (() => { try { return localStorage.getItem('studio.rail.v2') !== '1'; } catch { return true; } })();
   let railView = null, railCat = 'all';
   let trashMode = false, trashHot = false;
@@ -307,9 +307,19 @@
     if (action === 'item.update' && args.id) {
       const it = itemById(args.id);
       if (!it) return null;
+      const undoArgs = { id: it.id };
+      const fields = ['x', 'y', 'w', 'h', 'title', 'text', 'summary', 'caption', 'color', 'compact', 'pill'];
+      let hasDiff = false;
+      for (const f of fields) {
+        if (Object.hasOwn(args, f)) {
+          undoArgs[f] = it[f];
+          hasDiff = true;
+        }
+      }
+      if (!hasDiff) return null;
       return {
         label: `修改「${it.title || it.id}」`,
-        undo: { action: 'item.update', args: { id: it.id, x: it.x, y: it.y, w: it.w, title: it.title, text: it.text, caption: it.caption, color: it.color } },
+        undo: { action: 'item.update', args: undoArgs },
         redo: { action, args: { ...args } },
       };
     }
@@ -323,17 +333,21 @@
   }
 
   async function runUndo() {
-    const entry = undoStack.pop();
+    const entry = undoStack[undoStack.length - 1];
     if (!entry || !PJ) { toast('没有可撤销的操作'); return; }
+    const res = await act(entry.undo.action, entry.undo.args, { fromUndo: true });
+    if (!res) return;
+    undoStack.pop();
     redoStack.push(entry);
-    await act(entry.undo.action, entry.undo.args, { fromUndo: true });
     toast('↺ 已撤销：' + entry.label, 1800);
   }
   async function runRedo() {
-    const entry = redoStack.pop();
+    const entry = redoStack[redoStack.length - 1];
     if (!entry || !PJ) { toast('没有可重做的操作'); return; }
+    const res = await act(entry.redo.action, entry.redo.args, { fromUndo: true });
+    if (!res) return;
+    redoStack.pop();
     undoStack.push(entry);
-    await act(entry.redo.action, entry.redo.args, { fromUndo: true });
     toast('↻ 已重做：' + entry.label, 1800);
   }
 
@@ -682,12 +696,15 @@
       const pad = 400 / Math.max(0.15, cam.z);
       const minX = (-cam.x) / cam.z - pad, minY = (-cam.y) / cam.z - pad;
       const maxX = (sw - cam.x) / cam.z + pad, maxY = (sh - cam.y) / cam.z + pad;
+      const map = new Map((r.items || []).map((x) => [x.id, x]));
+      const dragIds = drag?.ids ? new Set(drag.ids) : null;
       for (const el of cards) {
-        const it = itemById(el.dataset.id);
+        const it = map.get(el.dataset.id);
         if (!it) continue;
         const w = it.w || 240, h = it._h || it.h || 180;
         const inView = !(it.x + w < minX || it.x > maxX || it.y + h < minY || it.y > maxY);
-        if (!inView && !sel.has(it.id)) {
+        const keep = inView || sel.has(it.id) || (dragIds && dragIds.has(it.id)) || connectFrom === it.id || interactiveItemId === it.id;
+        if (!keep) {
           if (!el.dataset.culled) { el.style.display = 'none'; el.dataset.culled = '1'; }
         } else if (el.dataset.culled) {
           el.style.display = ''; delete el.dataset.culled;
@@ -744,7 +761,11 @@
       els.agentStrip.innerHTML = '<button class="agent-empty" data-agent-empty="1" title="点击查看如何让 MCP / CLI Agent 接入本项目"><span class="ae-dot"></span><span>等待 Agent 接入</span></button>';
       return;
     }
-    els.agentStrip.innerHTML = list.map((a) => {
+    const MAX_STRIP = 2;
+    const shown = list.slice(0, MAX_STRIP);
+    const rest = list.length - shown.length;
+    const moreBtn = rest > 0 ? `<button type="button" class="agent-more-pill" id="btn-agent-strip-more" title="查看全部 ${list.length} 位协作者">+${rest}</button>` : '';
+    els.agentStrip.innerHTML = shown.map((a) => {
       const working = a.status === 'working';
       const dis = a.status === 'disabled';
       const doing = a.doing || (dis ? '已停用' : working ? '开工中…' : '待命，等任务');
@@ -756,7 +777,11 @@
           <span class="ac-doing">${esc(doing)}</span>
         </button>
       </div>`;
-    }).join('');
+    }).join('') + moreBtn;
+    document.getElementById('btn-agent-strip-more')?.addEventListener('click', () => {
+      railClosed = false; document.body.classList.remove('rail-closed');
+      try { localStorage.setItem('studio.rail.v2', '1'); } catch { /* ignore */ }
+    });
   }
 
   // ---------------------------------------------------------------- 右侧 · 协作 Agent 栏
@@ -1164,7 +1189,7 @@
     const h = parseFloat(els.mmCanvas.style.height) || 400;
     const sw = Math.max(300, els.mmStage.clientWidth - 48);
     const sh = Math.max(240, els.mmStage.clientHeight - 48);
-    mmZoom = clamp(Math.min(sw / w, sh / h), 0.45, 1.35);
+    mmZoom = clamp(Math.min(sw / w, sh / h), 0.2, 1.35);
     mmPan = { x: (els.mmStage.clientWidth - w * mmZoom) / 2, y: (els.mmStage.clientHeight - h * mmZoom) / 2 };
     applyMmZoom();
   }
@@ -1173,7 +1198,7 @@
     const r = els.mmStage.getBoundingClientRect();
     const px = cx !== undefined ? cx - r.left : r.width / 2;
     const py = cy !== undefined ? cy - r.top : r.height / 2;
-    const next = clamp(mmZoom * factor, 0.45, 2.4);
+    const next = clamp(mmZoom * factor, 0.2, 2.4);
     mmPan.x = px - (px - mmPan.x) * (next / mmZoom);
     mmPan.y = py - (py - mmPan.y) * (next / mmZoom);
     mmZoom = next;
@@ -1240,7 +1265,7 @@
         : '';
       const style = node.depth === 0 ? `left:${x}px;top:${y}px;width:${w}px;` : `left:${x}px;top:${y}px;width:${w}px;border-color:${col};`;
       return `<div class="mm-node depth-${Math.min(3, node.depth)}${node.kind === 'handoff' ? ' is-handoff' : ''}${node.kind === 'preview' ? ' is-preview' : ''}" style="${style}" data-mm-jump="${esc(node.id)}">
-        <div class="mm-txt"><div class="mm-nt">${esc(node.title)}</div>${node.summary && node.depth <= 2 ? `<div class="mm-ns">${esc(node.summary)}</div>` : ''}</div>
+        <div class="mm-txt"><div class="mm-nt">${renderInlineTex(node.title)}</div>${node.summary && node.depth <= 2 ? `<div class="mm-ns">${renderInlineTex(node.summary)}</div>` : ''}</div>
         ${tag}${toggle}
       </div>`;
     }).join('');
@@ -1637,7 +1662,7 @@
     syncToolbar();
     if (popId) { refreshPopover(); els.popover.classList.remove('hidden'); }
     if (agentPopId) renderAgentPop();
-    if (drawerOpen) renderDrawer();
+    if (drawerOpen && drawerMode === 'trash') renderDrawer();
     if (lbItem) { const it = itemById(lbItem); if (it && !it.deleted) updateLightbox(it); else closeLightbox(); }
     drawMinimap(r);
   }
@@ -1725,7 +1750,7 @@
     const tokens = [];
     const masked = s.replace(/\$([^$\n]+?)\$/g, (_, m) => {
       const k = `\x00T${tokens.length}\x00`;
-      tokens.push(`<span class="mb-math">${tex(m)}</span>`);
+      tokens.push(`<span class="mb-math">${tex(esc(m))}</span>`);
       return k;
     });
     let out = esc(masked);
@@ -1778,10 +1803,6 @@
         + `<button type="button" class="pv-btn" data-hover="view" data-id="${it.id}">全屏 ↗</button></div>`
         + `<div class="svg-stage">${imgUrl ? `<img src="${esc(imgUrl)}" alt="${esc(it.title || '')}" draggable="false">` : '<span>无 SVG</span>'}</div>`
         + `<div class="resize-handle" data-resize="${it.id}" title="拖拽调大小"></div>`;
-    } else if (it.kind === 'tree' && (it.renderMode === 'outline' || typeof it.markdown === 'string') && window.StudioMindmapBoard) {
-      window.StudioMindmapBoard.mount(el, it, byHtml, `${cardReviewHtml(it)}${cardHoverHtml(it)}`, treeCtx());
-    } else if (it.kind === 'tree' && window.StudioTreeCard) {
-      window.StudioTreeCard.mount(el, it, byHtml, `${cardReviewHtml(it)}${cardHoverHtml(it)}`, treeCtx());
     } else if (it.kind === 'note' && it.pill) {
       const { cardTitle, surfaceTxt } = noteSurfaceText(it);
       el.innerHTML = `${cardReviewHtml(it)}${cardHoverHtml(it)}`
@@ -1881,14 +1902,6 @@
     } else if (it.kind === 'svg') {
       const tt = el.querySelector('.pv-title');
       if (tt) tt.textContent = it.title || it.caption || '思维导图';
-    } else if (it.kind === 'tree' && (it.renderMode === 'outline' || typeof it.markdown === 'string') && window.StudioMindmapBoard) {
-      const btn = el.querySelector('[data-pv-toggle]');
-      if (btn) { btn.classList.toggle('on', isInter); btn.textContent = isInter ? '退出聚焦' : '聚焦'; }
-      window.StudioMindmapBoard.update(el, it, treeCtx());
-    } else if (it.kind === 'tree' && window.StudioTreeCard) {
-      const btn = el.querySelector('[data-pv-toggle]');
-      if (btn) { btn.classList.toggle('on', isInter); btn.textContent = isInter ? '退出聚焦' : '聚焦'; }
-      window.StudioTreeCard.update(el, it, treeCtx());
     } else if (it.kind === 'image') {
       const sp = el.querySelector('.cap > span:last-child');
       if (sp) sp.textContent = it.caption || '（无说明）';
@@ -2221,7 +2234,7 @@
   // 侧栏独立保留输入框，轮询只更新有变化的记录。
   const copilot=document.createElement('aside');
   copilot.id='copilot';
-  copilot.innerHTML='<header><strong>助手</strong><button id="cp-history">评审记录</button><button id="cp-hide" aria-label="收起助手">›</button></header><div id="cp-actions"><button id="cp-tidy" title="整理当前项目结构">整理</button><button id="cp-clean" title="一键清理回收站与已处理确认">一键清理</button><button id="cp-purge" title="清除已停用工位">清停用</button><button id="cp-hk" title="查看定时清理状态">定时清理</button></div><small id="cp-project"></small><section id="cp-feed"></section><footer><div id="cp-info" role="status"></div><textarea id="cp-input" rows="4" placeholder="描述任务、贴长文（总结成导图：…），或发口令：整理 · 一键清理 · 给青砚发任务：…" aria-label="任务内容"></textarea><div><span id="cp-notes" class="hidden"></span><button id="cp-send">发送 ↵</button></div><small>Enter 发送 · Shift + Enter 换行</small></footer>';
+  copilot.innerHTML='<header><strong>助手</strong><button id="cp-history">评审记录</button><button id="cp-hide" aria-label="收起助手">›</button></header><div id="cp-actions"><button id="cp-tidy" title="整理当前项目结构">整理</button><button id="cp-clean" title="一键清理回收站与已处理确认">一键清理</button><button id="cp-purge" title="清除已停用工位">清停用</button><button id="cp-hk" title="查看定时清理状态">定时清理</button></div><small id="cp-project"></small><section id="cp-feed"></section><footer><div id="cp-info" role="status"></div><textarea id="cp-input" rows="4" placeholder="描述任务、贴长文（总结成导图：…），或发口令：整理 · 一键清理 · 给某工位发任务：…" aria-label="任务内容"></textarea><div><span id="cp-notes" class="hidden"></span><button id="cp-send">发送 ↵</button></div><small>Enter 发送 · Shift + Enter 换行</small></footer>';
   const cpOpen=document.createElement('button');
   cpOpen.id='cp-open';cpOpen.textContent='助手';
   document.body.append(copilot,cpOpen);
@@ -2550,10 +2563,11 @@
       + (dead.length ? dead.map((it) => `<div class="trash-row"><div class="th">${(it.kind === 'image' || it.kind === 'svg') && it.asset ? `<img src="${esc(it.asset)}" alt="">` : (it.kind === 'preview' ? '预览' : it.kind === 'svg' ? '导图' : it.kind === 'image' ? '图' : '便签')}</div><div class="tr-t">${esc(itemName(it))}</div><button class="btn" data-restore="${it.id}">恢复</button></div>`).join('') : '<div class="trash-empty">回收站是空的。</div>');
   }
   function toggleTrash() {
-    drawerOpen = !drawerOpen;
-    if (drawerOpen) { renderDrawer(); els.drawer.classList.remove('hidden'); } else els.drawer.classList.add('hidden');
+    if (drawerOpen && drawerMode === 'trash') { closeDrawer(); return; }
+    drawerOpen = true; drawerMode = 'trash';
+    renderDrawer(); els.drawer.classList.remove('hidden');
   }
-  function closeDrawer() { drawerOpen = false; els.drawer.classList.add('hidden'); }
+  function closeDrawer() { drawerOpen = false; drawerMode = 'closed'; els.drawer.classList.add('hidden'); }
   function openCardDetail(id) {
     const it = itemById(id); if (!it) return;
     const r = activeRoom();
@@ -2590,7 +2604,7 @@
       + `</div>`
       + (marks.length ? `<div class="dr-dsec">关联批注（${marks.length}）</div>` + marks.map((m) => `<div class="dr-dmark"><b>${m.author === 'human' ? '[主]' : '[' + esc(m.authorName || 'Agent') + ']'}</b> ${esc(m.text)}</div>`).join('') : '')
       + `</div>`;
-    drawerOpen = true;
+    drawerOpen = true; drawerMode = 'detail';
     els.drawer.classList.remove('hidden');
     const cb = els.drawer.querySelector('[data-close-detail]');
     if (cb) cb.onclick = closeDrawer;
@@ -3100,6 +3114,7 @@
       if(reviewPanel.open)reviewPanel.close();
       PJ = j.project; S = j.state; lastUiSeq = S.ui.seq;
       sel = new Set(); selEdge = null; connectFrom = null; interactiveItemId = null; popId = null; popAt = null; agentPopId = null; lbItem = null; deskDraft = '';
+      undoStack.length = 0; redoStack.length = 0;
       els.items.innerHTML = ''; els.edges.innerHTML = ''; els.zones.innerHTML = '';
       closePopoverLocal(); hideComposer(); closeAgentPop(); closeLightbox(); closeDrawer();
       cameraMode=S.ui.cam ? S.ui.cameraMode||'manual' : 'fit';
@@ -3922,9 +3937,13 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     els.fileInput.addEventListener('change', onFilePicked);
     // 键盘
     window.addEventListener('keydown', (e) => {
-      const t = e.target; const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+      const t = e.target; const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+      const repOpen = !document.getElementById('report-panel')?.classList.contains('hidden');
+      const libOpen = !document.getElementById('library-panel')?.classList.contains('hidden');
+      const cmdkOpen = !document.getElementById('cmdk-panel')?.classList.contains('hidden');
+      if (cmdkOpen) return;
       if(e.isComposing||e.keyCode===229)return;
-      if(e.key==='Enter'&&!e.shiftKey&&(t.id==='cmp-ta'||(!typing&&(e.ctrlKey||e.metaKey)&&PJ))){
+      if(e.key==='Enter'&&!e.shiftKey&&(t.id==='cmp-ta'||(!typing&&!repOpen&&!libOpen&&(e.ctrlKey||e.metaKey)&&PJ))){
         e.preventDefault();
         const review=e.ctrlKey||e.metaKey;
         if(t.id==='cmp-ta'){
@@ -3934,7 +3953,18 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         return;
       }
       if (typing) {
-        if (e.key === 'Escape') { if (!els.lightbox.classList.contains('hidden')) closeLightbox(); else if (mmOpen) closeMindmap(); else if (atlasOpen) closeAtlasPanel(); else if (outputsOpen) closeOutputsPanel(); else if (comp) hideComposer(); else if (modalOpen) closeModal(); else t.blur(); return; }
+        if (e.key === 'Escape') {
+          if (!els.lightbox.classList.contains('hidden')) closeLightbox();
+          else if (repOpen) window.StudioReports?.close();
+          else if (libOpen) window.StudioLibrary?.close();
+          else if (mmOpen) closeMindmap();
+          else if (atlasOpen) closeAtlasPanel();
+          else if (outputsOpen) closeOutputsPanel();
+          else if (comp) hideComposer();
+          else if (modalOpen) closeModal();
+          else t.blur();
+          return;
+        }
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
           if (t.id === 'cmp-ta') { e.preventDefault(); submitComposer(); }
           else if (t.id === 'doc-input') { e.preventDefault(); const doc = activeRoom().docs.find((d) => d.id === activeRoom().activeDocId); if (doc) docAppend(doc.id); }
@@ -3947,8 +3977,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         else if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
         return;
       }
+      if (repOpen) { if (e.key === 'Escape') window.StudioReports?.close(); return; }
+      if (libOpen) { if (e.key === 'Escape') window.StudioLibrary?.close(); return; }
       if (mmOpen) { if (e.key === 'Escape') closeMindmap(); return; }
-    if (atlasOpen) { if (e.key === 'Escape') closeAtlasPanel(); return; }
+      if (atlasOpen) { if (e.key === 'Escape') closeAtlasPanel(); return; }
       if (outputsOpen) { if (e.key === 'Escape') closeOutputsPanel(); return; }
       if (modalOpen) { if (e.key === 'Escape') closeModal(); return; }
       const r = activeRoom(); const onCanvas = r && r.kind === 'canvas';
@@ -4045,7 +4077,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       const age = t.closest('[data-agent-empty]'); if (age) { agentPopId = '__empty__'; renderAgentPop(); return; }
       const arO = t.closest('[data-ar-open]'); if (arO) { closeAgentPop(); railView = arO.dataset.arOpen; if (railClosed) toggleRail(true); else renderRail(); return; }
       const pkAv = t.closest('[data-pick-agent-av]'); if (pkAv) { openAvatarPicker(pkAv.dataset.pickAgentAv); return; }
-      const arAt = t.closest('[data-ar-atlas]'); if (arAt) { atlasSel = 'agent:' + arAt.dataset.arAtlas; openAtlasPanel(); return; }
+      const arAt = t.closest('[data-ar-atlas]'); if (arAt) { atlasSel = 'agent:' + arAt.dataset.arAtlas; openAtlasPanel(); toast('已打开架构图谱并定位该工位共享点', 2000); return; }
       const arB = t.closest('[data-ar-back]'); if (arB) { railView = null; renderRail(); return; }
       const arH = t.closest('[data-ar-handoff]'); if (arH) { openHandoffModal(arH.dataset.arHandoff); return; }
       const arL = t.closest('[data-ar-leave]'); if (arL) { askLeaveAgent(arL.dataset.arLeave); return; }
@@ -4142,19 +4174,41 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
   }
 
   window.StudioCmdKHooks = {
-    getContext: () => ({
-      pid: PJ ? PJ.id : null,
-      projects: (STUDIO && STUDIO.projects) || [],
-      rooms: (S && S.rooms) || [],
-      items: (activeRoom() && activeRoom().items ? activeRoom().items.filter((i) => !i.deleted) : []),
-      reports: (S && S.reports) || [],
-      switchProject: (id) => switchProject(id),
-      openRoom: (id) => act('room.open', { roomId: id }),
-      focusItem: (id) => act('view.focus', { itemId: id }),
-    }),
+    getContext: () => {
+      const allItems = [];
+      for (const rm of (S && S.rooms) || []) {
+        if (rm.kind !== 'canvas') continue;
+        for (const it of rm.items || []) {
+          if (!it.deleted) allItems.push({ ...it, roomName: rm.name });
+        }
+      }
+      return {
+        pid: PJ ? PJ.id : null,
+        projects: (STUDIO && STUDIO.projects) || [],
+        rooms: (S && S.rooms) || [],
+        items: (activeRoom() && activeRoom().items ? activeRoom().items.filter((i) => !i.deleted) : []),
+        allItems,
+        reports: (S && S.reports) || [],
+        switchProject: (id) => switchProject(id),
+        openRoom: (id) => act('room.open', { roomId: id }),
+        focusItem: (id) => act('view.focus', { itemId: id }),
+      };
+    },
     openReports: () => { if (PJ) window.StudioReports?.open(PJ.id); else toast('请先打开一个项目'); },
     undo: runUndo,
     redo: runRedo,
+  };
+  window.StudioLibraryHooks = {
+    insertNote: async (term) => {
+      const r = activeRoom();
+      if (!PJ || !r || r.kind !== 'canvas') { toast('请先打开一个画布工作区'); return false; }
+      const cx = Math.round((-cam.x + (els.stage?.clientWidth || 900) / 2) / Math.max(0.2, cam.z)) - 140;
+      const cy = Math.round((-cam.y + (els.stage?.clientHeight || 600) / 2) / Math.max(0.2, cam.z)) - 80;
+      const txt = `${term.oneLiner || ''}\n\n给 AI 的提示词：\n${term.promptTemplate || ''}`.trim();
+      const j = await act('item.add', { roomId: r.id, kind: 'note', title: `${term.term}${term.en ? ' · ' + term.en : ''}`, text: txt, x: cx, y: cy, w: 300 });
+      if (j) { toast('✓ 已把提示词概念插入当前画布'); return true; }
+      return false;
+    },
   };
 
   async function boot() {
@@ -4166,9 +4220,27 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
       if (PJ) window.StudioReports?.open(PJ.id);
       else toast('请先打开一个项目');
     });
+    document.getElementById('btn-tb-more')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const tb = document.getElementById('topbar');
+      const open = tb?.classList.toggle('tb-more-open');
+      e.currentTarget.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    document.addEventListener('click', (e) => {
+      const tb = document.getElementById('topbar');
+      if (tb?.classList.contains('tb-more-open') && !e.target.closest?.('#topbar')) {
+        tb.classList.remove('tb-more-open');
+        document.getElementById('btn-tb-more')?.setAttribute('aria-expanded', 'false');
+      }
+    });
     document.addEventListener('keydown', (e) => {
       const tag = (document.activeElement?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || document.activeElement?.isContentEditable) return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.isContentEditable) return;
+      const anyModal = !document.getElementById('report-panel')?.classList.contains('hidden')
+        || !document.getElementById('library-panel')?.classList.contains('hidden')
+        || !document.getElementById('cmdk-panel')?.classList.contains('hidden')
+        || modalOpen || mmOpen || atlasOpen || outputsOpen;
+      if (anyModal) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) runRedo(); else runUndo();
@@ -4190,9 +4262,13 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     if (want && STUDIO.projects.some((p) => p.id === want)) { PJ = null; await switchProject(want, hp); }
     else if (STUDIO.projects.length) { PJ = null; await switchProject(STUDIO.projects[0].id); }
     else { PJ = null; S = null; render(); }
-    // SSE 主通道已毫秒级推送，poll 降频到 3500ms 仅作 UI_HASH 与断线兜底
-    setInterval(() => poll(false), 3500);
-    setInterval(async () => { await refreshStudio(); if (!PJ || !S) render(); }, 6000);
+    window.addEventListener('hashchange', () => {
+      const next = parseHash();
+      if (next.p && STUDIO.projects.some((p) => p.id === next.p)) switchProject(next.p, next);
+    });
+    // SSE 主通道已毫秒级推送，poll 降频到 3500ms 仅作 UI_HASH 与断线兜底，后台标签页暂停
+    setInterval(() => { if (!document.hidden) poll(false); }, 3500);
+    setInterval(async () => { if (document.hidden) return; await refreshStudio(); if (!PJ || !S) render(); }, 6000);
   }
   boot();
 })();

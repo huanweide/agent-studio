@@ -4,10 +4,10 @@
 
 # agent工作室 (Agent Studio)
 
-**让人和 AI Agent 共用一块本地优先的无限画布：声明式活报告 + 自增长提示词图书馆 + 17 工具极速 MCP，零 npm 依赖。**
+**让人和 AI Agent 共用一块本地优先的无限画布：100 项交接蓝图 + 声明式活报告 + 自增长提示词图书馆 + 17 工具极速 MCP，零 npm 依赖。**
 
 [![CI](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v2.0.0-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
+[![Release](https://img.shields.io/badge/Release-v2.1.0-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
 [![Node](https://img.shields.io/badge/Node-18%2B-059669?style=flat-square)](#-30-秒启动)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-4F46E5?style=flat-square)](#-诚实能力边界)
 [![MCP](https://img.shields.io/badge/MCP-17_Tools-2563EB?style=flat-square)](#-接入任意-mcp-agent)
@@ -29,12 +29,14 @@
 
 ## 为什么开发者愿意点 Star
 
-| 每天都能遇到的痛点 | agent工作室 v2.0 的解法 |
+| 每天都能遇到的痛点 | agent工作室 v2.1.0 的解法 |
 |---|---|
 | **200 行聊天记录瀑布流**，方案对比极其费眼 | 把多个方案并排摊开在无限画布上，一键 **采纳 / 退回** + 锚点批注，自动汇总回 `studio_feedback` |
-| **一次性裸 HTML 报告**，费 token、样式打架、点不动 | **原生声明式活报告（Living Reports）**：11 种交互式 JSON 区块、行级拍板、块级批注与自动 `v1 → v2` Diff |
-| **900ms 轮询 + 20 次串行 MCP 调用**，拖泥带水 | **4.9ms SSE 推送**、**原子批事务 `studio_batch`**（`$ref` 链式引用 + 失败全量回滚）、**事件唤醒**与**按需投影**（省 **`99.1%`** 上下文） |
-| **向 AI 提需求记不住专业词**，反复形容「那种磨砂玻璃感」 | 内置**自增长提示词概念图书馆**：玻璃态、悬浮态、渐进式披露等 10 条高频概念，**全部配离线可玩小效果 + 一键复制提示词** |
+| **多 Agent 交接总是漏存档/吃书/忘贴证据** | 内置 **100 种项目交接蓝图库**（游戏 25 · 小说 25 · 工程 25 · 协作 25），一键筛选勾选并生成可拍板活报告 |
+| **一次性裸 HTML 报告**，费 token、样式打架、点不动 | **原生声明式活报告（Living Reports）**：11 种交互式 JSON 区块（`markdown` 完整排版）、安全表达式沙箱、行级拍板与字段级 Diff |
+| **900ms 轮询 + 批事务半途失败留幽灵数据** | **SSE 实时推送** + **真原子批事务 `studio_batch`**（事件/资产/`ui.set` 延迟落盘、出错 100% 回滚、未定义 `$ref` 400）+ **按需投影**（省 **`99.1%`** 上下文） |
+| **并发写丢数据、暗色对比度看不清、窄屏挤爆** | 跨进程 `withFileLock` + Windows `EPERM` 重试、SVG/demo `sandbox` + 跨站写 `403`、WCAG AA 暗色对比度（`6.29:1`）、`420px` 溢出菜单 |
+| **向 AI 提需求记不住专业词** | 内置**自增长提示词概念图书馆**：玻璃态、悬浮态、渐进式披露等高频概念，**离线可玩小效果 + 编辑/删除 + 一键插画布** |
 
 ---
 
@@ -55,18 +57,33 @@
 
 ## 实机效果
 
-### 1. 原生声明式活报告（淘汰一次性裸 HTML 报告）
+### 1. 100 种项目交接 Agent 报告蓝图库（v2.1.0 新特性）
 
 <table>
   <tr>
     <td colspan="2" valign="top">
-      <img src="docs/screenshots/v2-living-report-zh.png" alt="原生声明式活报告：KPI 对比、可拍板决策矩阵、左右拉帘对比与块级批注" />
-      <p><b>11 种原生声明式 JSON 区块</b>：<code>kpi-strip</code>、<code>compare-table</code>、<code>diff-viewer</code>、<code>timeline-flow</code>、<code>evidence-grid</code>、<code>interactive-chart</code>、<code>callout-verdict</code>、<code>param-sandbox</code>、<code>code-spotlight</code>、<code>decision-gate</code>、<code>markdown</code>。在任意一行点击 <b>采纳 / 退回 / 贴批注</b> 会直接回写 <code>studio_feedback</code>，Agent 立刻知道该改哪一行；版本快照自动生成 <code>v1 → v2</code> Diff。</p>
+      <img src="docs/screenshots/v21-handoff-100-zh.png" alt="100 种项目交接 Agent 报告蓝图库：游戏制作 25、小说创作 25、软件工程 25、跨类多 Agent 25" />
+      <p>正本位于 <code>lib/handoff-catalog.mjs</code>，打通 <b>HTTP API + MCP <code>studio_report {op:"catalog"|"preset"}</code> + 活报告 UI + Markdown 手册</b>五处同源。覆盖 <b>游戏制作（G01–G25）</b>、<b>小说创作（N01–N25）</b>、<b>软件工程（E01–E25）</b>、<b>跨类多 Agent 治理（C01–C25）</b>，支持关键词检索、进度勾选、复制 Markdown 与一键生成当前项目的交接验收活报告。</p>
     </td>
   </tr>
 </table>
 
-### 2. 自增长「提示词概念」图书馆（跨项目越用越厚）
+### 2. 原生声明式活报告 & 学习区三栏讲义台
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/v2-living-report-zh.png" alt="原生声明式活报告：KPI 对比、可拍板决策矩阵、左右拉帘对比与块级批注" />
+      <p><b>11 种原生声明式 JSON 区块</b>（<code>markdown</code> 完整渲染、安全表达式 <code>param-sandbox</code>、字段级 Diff、仅看未决、复制 MD、独立页深暗主题与 toast 完备）。暗色激活按钮实测对比度 <b>6.29:1</b>（WCAG AA）。</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/v21-desk-study-zh.png" alt="全新三栏现代讲义台：左侧知识索引、中间讲义公式、右侧 AI 助教与成长足迹" />
+      <p><b>全新三栏学习区讲义台</b>：左侧知识索引与筛选、中间讲义与 LaTeX 公式、右侧 AI 助教气泡与成长足迹，浅色/暗色双皮肤统一，彻底告别原生裸控件。</p>
+    </td>
+  </tr>
+</table>
+
+### 3. 自增长「提示词概念」图书馆（跨项目越用越厚）
 
 <table>
   <tr>
@@ -78,7 +95,7 @@
   </tr>
 </table>
 
-### 3. 架构图谱与多 Agent 工作树协作
+### 4. 架构图谱与多 Agent 工作树协作
 
 <table>
   <tr>
@@ -144,7 +161,7 @@ node server.mjs
 | 分类 | 工具 |
 |---|---|
 | **极速批事务与同步** | `studio_batch`（原子 `$ref` 批事务） · `studio_state`（`view=summary\|room\|atlas\|reports\|full`） · `studio_feedback`（事件唤醒） |
-| **活报告与提示词库** | `studio_report`（`list/get/publish/patch/diff/decide/annotate`） · `studio_library`（自增长提示词概念 + 互动小效果） |
+| **活报告与交接蓝图** | `studio_report`（`list/get/publish/patch/diff/decide/annotate/catalog/preset`，内置 100 项交接蓝图） · `studio_library`（单条/批量 `upsert` + 互动小效果 + 编辑删除） |
 | **画布与多 Agent 协作** | `studio_invoke` · `studio_ui` · `studio_open` · `studio_board` · `studio_team` · `studio_upload` |
 | **项目与自发现** | `studio_projects` · `studio_templates` · `studio_capabilities` · `studio_create_project` · `studio_brief` · `studio_export` |
 
@@ -177,8 +194,8 @@ Agent（17 MCP 工具 / CLI）── POST /batch  ──┘       │           
 ## 校验与质量门禁
 
 ```bash
-npm run check           # 静态/排版/单一真相源 lint + 11 套隔离端到端测试 + verify:ci
-npm run test:studio-ui  # Playwright 真机浏览器回归（图谱、提示词库 srcdoc、中文关联标签）
+npm run check           # 20 项 static/lint 守卫 + 12 套隔离端到端测试（含 v2.1 安全/并发/100 项蓝图）+ verify:ci
+npm run test:studio-ui  # Playwright 真机浏览器回归（图谱、提示词库 srcdoc、100 项蓝图、暗色对比度 ≥4.5:1、Esc）
 npm run doctor          # 本地服务与数据存储健康检查
 ```
 

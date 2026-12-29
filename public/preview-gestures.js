@@ -42,7 +42,9 @@
   },true);
   addEventListener('pointermove',e=>{
     if(drag?.id!==e.pointerId)return;
-    send('pan',{clientX:e.clientX-drag.x,clientY:e.clientY-drag.y});
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    drag.x=e.clientX;drag.y=e.clientY;
+    send('pan',{clientX:dx,clientY:dy});
   },true);
   for(const type of ['pointerup','pointercancel','lostpointercapture'])addEventListener(type,()=>{drag=null},true);
   addEventListener('auxclick',e=>{if(e.button===1)e.preventDefault()},true);
