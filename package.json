@@ -20,7 +20,7 @@
     "metrics": "node agent.mjs metrics",
     "verify": "node scripts/verify.mjs",
     "verify:ci": "node scripts/verify.mjs --ci",
-    "check": "node scripts/lint.mjs && node scripts/learning-test.mjs && node scripts/dock-guard-test.mjs && node scripts/connection-check-test.mjs && node scripts/connection-check-integration.mjs && node scripts/housekeeping-test.mjs && node scripts/collab-test.mjs && node scripts/team-test.mjs && node scripts/perf-protocol-test.mjs && node scripts/report-test.mjs && node scripts/library-test.mjs && node scripts/v21-upgrade-test.mjs && node scripts/verify.mjs --ci",
+    "check": "node scripts/lint.mjs && node scripts/skills-mcp-guard.mjs && node scripts/learning-test.mjs && node scripts/dock-guard-test.mjs && node scripts/connection-check-test.mjs && node scripts/connection-check-integration.mjs && node scripts/housekeeping-test.mjs && node scripts/collab-test.mjs && node scripts/team-test.mjs && node scripts/perf-protocol-test.mjs && node scripts/report-test.mjs && node scripts/library-test.mjs && node scripts/v21-upgrade-test.mjs && node scripts/verify.mjs --ci",
     "test:v21": "node scripts/v21-upgrade-test.mjs",
     "test:perf": "node scripts/perf-protocol-test.mjs",
     "test:report": "node scripts/report-test.mjs",
