@@ -4,7 +4,7 @@
 
 # agent工作室 (Agent Studio)
 
-**让人和 AI Agent 共用一块本地优先的无限画布：100 项交接蓝图 + 声明式活报告 + 自增长提示词图书馆 + 17 工具极速 MCP，零 npm 依赖。**
+**让人和 AI Agent 共用一块本地优先的无限画布：100 项交接蓝图 + 声明式活报告 + 自增长提示词图书馆 + 17 工具极速 MCP（全中文描述）+ 三层渐进式披露 Skill，零 npm 依赖。**
 
 [![CI](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/Release-v2.1.0-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
