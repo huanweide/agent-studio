@@ -207,3 +207,27 @@ node agent.mjs do <pid> item.add --roomId=<canvasRoomId> --kind=preview `
   - **交付结构化报告优先用 `studio_report`**（不再手写裸 HTML 报告）：使用 11 种原生声明式 JSON 区块（`kpi-strip`、`compare-table`、`diff-viewer`、`timeline-flow`、`evidence-grid`、`interactive-chart`、`callout-verdict`、`param-sandbox`、`code-spotlight`、`decision-gate`、`markdown`），支持版本 Diff 与块级拍板/批注直连 `studio_feedback`；`preview` 沙箱卡仅保留给一次性小原型实验。
   - **自增长提示词概念图书馆（`studio_library`）**：跑完 `/reframe` 或讲解新提示词概念后调用 `studio_library {op:"upsert", items:[...]}`（按中英文/别名跨项目去重合并），有视觉或交互效果时顺手附轻量完全离线的 `demoHtml`（前端使用 `srcdoc` 直渲）；`learn.collect` 也会自动同步沉淀。
   - **双语与效率交互**：前端采用方案 C 极简现代白（支持深空暗色），顶栏 `EN / 中` 一键双语切换（英文直达 `?lang=en`），`Ctrl+K` 全局命令面板，`Ctrl+Z / Ctrl+Shift+Z` 50 步撤销重做，超过 40 张卡自动开启视口剔除。
+
+## 9. 默认维护记忆 · 模仿 Storyloom 后端职责导图范式（2026-12-31 斯瑞定）
+
+- **维护原则**：所有 Agent 默认持续维护 `agent-studio` 本体（后端 `server.mjs` + `lib/`、前端 `public/`、MCP/CLI 与本 Skill）；接手任何改造前先读 `agent-studio/AGENTS.md`、`docs/project-guides/agent-fw0n.md` 与下表，按「职责域 → 唯一正本 → 入口 → 落盘 → 回归测试」定位，不盲扫全文件。
+
+### Agent Studio 后端 6 大职责域速查表
+
+| 域 | 唯一正本模块 | 主要入口（HTTP / MCP / CLI） | 状态落盘与约束 | 回归测试 |
+|---|---|---|---|---|
+| 01 统一总线与项目路由 | `server.mjs`、`lib/manifest.mjs`、`lib/capabilities.mjs` | `/api/projects`、`/api/invoke`、`/api/open`、`studio_invoke` | `studio-data/projects/<pid>/{project,state}.json` + `events.jsonl`；资源与工具清单以 `manifest.mjs` 为唯一正本 | `scripts/verify.mjs`、`scripts/lint.mjs` |
+| 02 实时流、批事务与按需投影 | `lib/events-bus.mjs`、`lib/batch.mjs`、`lib/projection.mjs` | `/api/projects/:id/stream`、`/batch`、`studio_batch`、`studio_state(?view=summary\|room\|atlas\|reports\|full)`、`studio_feedback(waitSeconds)` | 真原子延迟落盘，失败 100% 回滚，未定义 `$ref` 400 fail-fast | `scripts/perf-protocol-test.mjs`、`scripts/v21-upgrade-test.mjs` |
+| 03 协作秩序、工位与架构图谱 | `lib/collab.mjs`、`lib/team.mjs` | `agent.*`、`atlas.*`、`studio_team`、`node agent.mjs team` | 工作树越界 409 + hint、共享点自动提醒、双工位委托/复核 | `scripts/collab-test.mjs`、`scripts/team-test.mjs` |
+| 04 活报告、交接蓝图与概念图书馆 | `lib/reports.mjs`、`lib/handoff-catalog.mjs`、`lib/library.mjs` | `studio_report`、`studio_library`、`/api/handoff-catalog` | 11 种声明式区块 + 字段 Diff；100 项交接蓝图；图书馆跨进程文件锁 + 别名冲突 409 | `scripts/report-test.mjs`、`scripts/library-test.mjs`、`scripts/v21-upgrade-test.mjs` |
+| 05 管家、助手与模型路由 | `lib/housekeeping.mjs`、`lib/assistant.mjs`、`lib/assistant-commands.mjs`、`lib/llm.mjs` | `studio.tidy/cleanup/schedule`、右侧助手口令 | 密钥只读环境变量；定时巡检每 30s 检查 | `scripts/housekeeping-test.mjs`、`scripts/assistant-test.mjs` |
+| 06 前端画布、侧栏壳与工具入口 | `public/app.js`、`public/report-renderer.js`、`public/library-ui.js`、`public/studio-v2.css`、`mcp.mjs`、`agent.mjs`、`sidebar.mjs`、`desktop.mjs` | 8780 主服务、8793 侧栏（`desktop-data`）、MCP stdio / CLI | 层阶 `.overlay:80 > #copilot:62`；暗色对比度 ≥4.5:1；>40 卡视口剔除 | `scripts/studio-ui-test.mjs` |
+
+### 默认维护四步闭环
+
+1. **查导图再动手**：先跑 `node agent.mjs enter agent-fw0n`（或读 `docs/project-guides/agent-fw0n.md` + `AGENTS.md` + 上表）定位唯一正本；
+2. **改动同步索引**：新增/删除核心模块同步 `07-文件索引.md`，增减静态资源或 MCP 工具同步 `lib/manifest.mjs`；
+3. **门禁复查**：后端/协议改动必跑 `npm run check`，涉及界面/样式加跑 `npm run test:studio-ui`；
+4. **白板沉淀**：结构或后端重大变化后，更新 `agent-fw0n`（`agent工作室 · 改造企划`）白板卡/活报告或 `docs/project-guides/agent-fw0n.md`，确保下一会话免重探。
+
+- **同范式参考样本（Storyloom 后端）**：`storyloom-dqay` 后端区 `z_5hg8cl`（`it_hmqgm5` 职责导图、`it_n7a2k3` 存档与结算复查）+ `storyloom-ai/07-文件索引.md` + `backend-atlas` 索引清单。
