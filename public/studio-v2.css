@@ -1049,3 +1049,33 @@ body:not(.mode-canvas) #btn-mindmap { display: none !important; }
     background: #141824 !important;
   }
 }
+
+/* ================= L3（2027-01-01）：中区宽度驱动顶栏折叠 =================
+   #main 是 container(inline-size)。左右面板（侧栏 264 / 工位 300 / 助手 365）吃掉整窗后，
+   顶栏按「中间可用宽度」而非整窗宽度折叠：
+   中区 ≥900 保留全部；640–899 收次级工具（提示词库/导图/语言/主题），保留搜索、产出、更多；
+   <640 产出收进更多并排首项，仅留当前空间、搜索、更多。 */
+@container (max-width: 900px) {
+  .tb-more-btn { display: inline-flex !important; height: 34px !important; }
+  #topbar:not(.tb-more-open) .tb-foldable:not(#btn-outputs) { display: none !important; }
+  #topbar.tb-more-open .tb-foldable { display: inline-flex !important; }
+  #topbar.tb-more-open .tb-right {
+    position: fixed; top: 52px; right: 10px; left: 10px; margin-right: 0;
+    flex-wrap: wrap; background: rgba(255, 255, 255, .96); backdrop-filter: blur(14px);
+    padding: 10px; border-radius: 14px; border: 1px solid var(--line);
+    box-shadow: var(--shadow-lg); z-index: 75; justify-content: flex-start;
+  }
+  html.theme-dark #topbar.tb-more-open .tb-right { background: rgba(18, 21, 30, .96); }
+}
+@container (max-width: 640px) {
+  /* 产出按重要性保留(搜索/产出/当前工作);只收在场详情为紧凑头像区 */
+  #brand-stats { display: none !important; }
+  .tb-left { max-width: calc(100% - 190px); min-width: 0; overflow: hidden; }
+  #brand-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #agent-strip { max-width: 130px; overflow: hidden; }
+}
+@media (max-width: 480px) {
+  /* 极窄(小屏整窗):产出收进更多并排首项(按整窗宽判断,1024 双栏中区 460 不受影响) */
+  #topbar:not(.tb-more-open) #btn-outputs { display: none !important; }
+  #topbar.tb-more-open #btn-outputs { order: -1; }
+}

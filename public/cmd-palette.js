@@ -22,10 +22,12 @@
   }
 
   async function buildEntries() {
+    // F1（2027-01-01）：命令只保留有可见去向的入口。
+    // 「活报告工作台」已随 report-panel 移除——下线；
+    // 「100 项交接蓝图库」依赖已移除的面板 DOM——未接通独立选择页前隐藏；
+    // 项目内已有活报告改走独立详情页 /report/<pid>/<rid>。
     const out = [
-      { title: lbl('打开 100 项交接蓝图库', 'Open 100-Item Handoff Blueprint'), sub: lbl('游戏 / 小说 / 工程 / 多 Agent 各 25 项，一键生成活报告', 'Game / Novel / Engineering / Collab checklists'), kind: lbl('交接', 'Handoff'), run: () => window.StudioReports?.openCatalog?.(window.StudioCmdKHooks?.getContext?.()?.pid) },
       { title: lbl('打开提示词概念图书馆', 'Open Prompt Concept Library'), sub: lbl('玻璃态 / 悬浮态 / 渐进式披露等互动小效果', 'Glassmorphism / Hover / Progressive Disclosure demos'), kind: lbl('动作', 'Action'), run: () => window.StudioLibrary?.open() },
-      { title: lbl('打开活报告工作台', 'Open Living Reports'), sub: lbl('原生声明式报告、拍板与版本 Diff', 'Declarative JSON reports, decisions & version diffs'), kind: lbl('动作', 'Action'), run: () => window.StudioCmdKHooks?.openReports() },
       { title: lbl('切换主题（极简现代白 / 曜石深空）', 'Toggle Theme (Light / Dark)'), sub: lbl('全局一键换肤', 'Switch visual theme'), kind: lbl('外观', 'Theme'), run: () => document.getElementById('btn-theme')?.click() },
       { title: lbl('切换语言（中文 / English）', 'Toggle Language (EN / 中文)'), sub: lbl('一键切换界面语言', 'Switch UI language'), kind: lbl('语言', 'Lang'), run: () => document.getElementById('btn-lang')?.click() },
       { title: lbl('画布适应全板', 'Fit Canvas to View'), sub: lbl('缩放并居中所有卡片', 'Zoom and center all cards'), kind: lbl('视图', 'View'), run: () => document.getElementById('zoom-fit')?.click() },
@@ -49,7 +51,7 @@
         });
       }
       for (const rp of ctx.reports || []) {
-        out.push({ title: rp.title, sub: `${lbl('活报告', 'Report')} v${rp.version || 1}`, kind: lbl('报告', 'Report'), run: () => window.StudioReports?.open(ctx.pid, rp.id) });
+        out.push({ title: rp.title, sub: `${lbl('活报告', 'Report')} v${rp.version || 1}`, kind: lbl('报告', 'Report'), run: () => { window.location.href = `/report/${ctx.pid}/${rp.id}`; } });
       }
     } catch { /* ignore */ }
     const libs = await loadLibCached();

@@ -280,6 +280,9 @@ try {
   await page.waitForFunction(() => document.getElementById('atlas-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
 
   // 提示词概念图书馆行为回归：搜索别名命中 + srcdoc 直渲互动效果 + 中文关联标签（禁裸 tm_ ID）
+  // L3 后先收两侧面板保证宽中区（次级工具不折叠），行为回归聚焦图书馆本身
+  await page.evaluate(() => document.body.classList.add('panel-closed', 'rail-closed'));
+  await page.waitForTimeout(280);
   await page.click('#btn-library');
   await page.waitForSelector('#library-panel:not(.hidden) #lib-search');
   await page.fill('#lib-search', '毛玻璃');
@@ -299,6 +302,118 @@ try {
   // v2.1 行为回归：活报告工作台入口与弹窗已按需求移除，暗色主题切换不报错
   assert.equal(await page.locator('#btn-reports').count(), 0, '活报告工作台入口应已移除');
   assert.equal(await page.locator('#report-panel').count(), 0, '活报告工作台弹窗应已移除');
+
+  // F1（2027-01-01）回归：快捷键不再被已移除面板劫持 + 命令面板无死命令 + Esc 逐层关闭
+  await page.evaluate(() => document.body.classList.remove('panel-closed')); // 需要侧栏点画布空间
+  await page.waitForTimeout(280);
+  await page.locator('#room-list-work .lp-item').first().click();
+  await page.waitForTimeout(450);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('c');
+  await page.waitForTimeout(320);
+  assert.equal(await page.evaluate(() => document.querySelector('#toolbar .tb.active')?.dataset.tool), 'pin', '画布空闲按 C 应切到批注(pin)——旧面板不得再拦截键盘');
+  await page.keyboard.press('h');
+  await page.waitForTimeout(320);
+  assert.equal(await page.evaluate(() => document.querySelector('#toolbar .tb.active')?.dataset.tool), 'hand', '按 H 应切到抓手');
+  await page.keyboard.press('v');
+  await page.waitForTimeout(320);
+  assert.equal(await page.evaluate(() => document.querySelector('#toolbar .tb.active')?.dataset.tool), 'select', '按 V 应回到选择');
+  await page.keyboard.press('Control+z'); // 撤销重做不再被拦：无命令栈时静默，不应有报错
+  await page.waitForTimeout(150);
+  await page.keyboard.press('Control+k');
+  await page.waitForSelector('#cmdk-panel:not(.hidden)', { timeout: 3000 });
+  await page.fill('#cmdk-inp', '活报告工作台');
+  await page.waitForTimeout(200);
+  assert.ok((await page.locator('#cmdk-list').textContent()).includes('没有匹配结果'), '旧「活报告工作台」命令应已下线');
+  await page.fill('#cmdk-inp', '交接蓝图');
+  await page.waitForTimeout(200);
+  assert.ok((await page.locator('#cmdk-list').textContent()).includes('没有匹配结果'), '未接通的「交接蓝图」命令应隐藏，不留空命令');
+  await page.fill('#cmdk-inp', '提示词概念图书馆');
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#library-panel:not(.hidden)', { timeout: 3000 });
+  await page.fill('#lib-search', '玻璃');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.getElementById('library-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
+  assert.ok(true, '搜索命中的提示词库命令可打开，Esc（输入框内）可关闭');
+
+  // A3（2027-01-01）回归：旧响应迟到不回跳 / 同版本提醒仍显示 / 项目不串状态
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.getElementById('library-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
+  const revs0 = await page.evaluate(() => window.StudioDebug.revs());
+  assert.ok(revs0.rev > 0, '基线 rev 已建立');
+  const snapOld = await page.evaluate(() => window.StudioDebug.snapshot()); // 旧版本快照
+  await page.keyboard.press('c'); // 真实动作推 rev
+  await page.waitForTimeout(350);
+  const revs1 = await page.evaluate(() => window.StudioDebug.revs());
+  assert.equal(revs1.rev, revs0.rev + 1, '动作后 rev 前进');
+  const staleOk = await page.evaluate((old) => window.StudioDebug.acceptState(old), snapOld);
+  assert.equal(staleOk, false, '旧 rev 响应应被统一接收层丢弃');
+  assert.equal((await page.evaluate(() => window.StudioDebug.revs())).rev, revs1.rev, '旧响应不得回跳 rev');
+  const sameOk = await page.evaluate((old) => {
+    const p = structuredClone(old);
+    p.state.notices = [{ id: 'nt_test', to: '本人', kind: 'error', action: 'test', text: '同版本新提醒', at: new Date().toISOString(), read: false }, ...(p.state.notices || [])];
+    return window.StudioDebug.acceptState(p);
+  }, await page.evaluate(() => window.StudioDebug.snapshot()));
+  assert.equal(sameOk, true, '同版本回包应被应用（新提醒仍能显示）');
+  assert.ok((await page.evaluate(() => (window.StudioDebug.snapshot().state.notices || []).some((n) => n.text === '同版本新提醒'))), '同版本提醒落地');
+  // 项目核对：乙项目 payload 不覆盖甲状态
+  const crossOk = await page.evaluate(() => {
+    const p = structuredClone(window.StudioDebug.snapshot());
+    p.project.id = 'other-project';
+    return window.StudioDebug.acceptState(p, { force: true });
+  });
+  assert.equal(crossOk, false, '跨项目 payload 不得覆盖当前会话');
+
+  // L1（2027-01-01）回归：适应全板后卡旁批注在视口内（全览含批注，不被裁掉）
+  await page.evaluate(async () => {
+    const pid = (location.hash.match(/p=([^&]+)/) || [])[1];
+    const r = await fetch(`/api/projects/${pid}/state`).then((x) => x.json());
+    const canvas = r.state.rooms.find((rm) => rm.kind === 'canvas');
+    const card = canvas.items.find((i) => !i.deleted);
+    await fetch(`/api/projects/${pid}/agent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark.create', args: { roomId: canvas.id, itemId: card.id, text: 'L1 全览含批注回归,文本长度中等用来估算高度' } }) });
+  });
+  await page.waitForTimeout(900);
+  await page.click('#zoom-fit');
+  await page.waitForTimeout(450);
+  const markInViewport = await page.evaluate(() => {
+    const el = document.querySelector('#world .card.mark');
+    if (!el) return 'no-mark';
+    const r = el.getBoundingClientRect();
+    const s = document.getElementById('stage').getBoundingClientRect();
+    return r.left >= s.left - 8 && r.right <= s.right + 8 && r.top >= s.top - 8 && r.bottom <= s.bottom + 8;
+  });
+  assert.equal(markInViewport, true, '适应全板后批注应在视口内');
+
+  // L3（2027-01-01）回归：1024×768 双栏（左栏+工位）下点「产出」必须命中产出按钮并打开面板（中区驱动折叠）
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForTimeout(350);
+  if (await page.evaluate(() => document.body.classList.contains('rail-closed'))) await page.click('#ar-open');
+  await page.waitForTimeout(350);
+  const midWidth = await page.evaluate(() => document.getElementById('main').clientWidth);
+  assert.ok(midWidth < 640, `1024 双栏中区应小于 640（实际 ${midWidth}），产出按钮应仍在顶栏可见`);
+  const hit = await page.evaluate(() => {
+    const b = document.getElementById('btn-outputs').getBoundingClientRect();
+    const el = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    return el ? (el.closest('#btn-outputs') ? 'outputs' : `${el.tagName}.${String(el.className).slice(0, 20)}`) : 'none';
+  });
+  assert.equal(hit, 'outputs', `1024 双栏下点产出中心应命中产出按钮,实际命中: ${hit}`);
+  await page.click('#btn-outputs');
+  await page.waitForSelector('#outputs-panel:not(.hidden)', { timeout: 3000 });
+  await page.click('#out-close');
+  await page.waitForFunction(() => document.getElementById('outputs-panel')?.classList.contains('hidden'), null, { timeout: 3000 });
+  // 抽屉：窄屏打开侧栏后 Esc 关闭,焦点回触发按钮
+  await page.setViewportSize({ width: 720, height: 820 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.getElementById('btn-open-panel')?.click());
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  assert.ok(await page.evaluate(() => document.body.classList.contains('panel-closed')), 'Esc 应关闭窄屏抽屉');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'btn-open-panel', '抽屉关闭后焦点回原按钮');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(250);
+
   await page.evaluate(() => document.documentElement.classList.add('theme-dark'));
   await page.waitForTimeout(150);
   await page.evaluate(() => document.documentElement.classList.remove('theme-dark'));

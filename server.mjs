@@ -31,6 +31,7 @@ import {
   estimateNoteH, stageOf,
 } from './lib/templates.mjs';
 import { CAPABILITIES, capabilityCatalog } from './lib/capabilities.mjs';
+import { beginTx, rollbackTx, commitTx, recoverPending } from './lib/tx.mjs';
 
 const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -163,6 +164,7 @@ function pFiles(pid) {
   return {
     dir, projectFile: path.join(dir, 'project.json'), stateFile: path.join(dir, 'state.json'),
     eventsFile: path.join(dir, 'events.jsonl'), assetsDir: path.join(dir, 'assets'), exportsDir: path.join(dir, 'exports'),
+    pendingFile: path.join(dir, 'commit.pending.json'),
   };
 }
 
@@ -204,6 +206,7 @@ function loadProject(pid) {
   if (!PROJECT_ID_RE.test(String(pid || ''))) fail(404, '项目不存在');
   if (cache.has(pid)) return cache.get(pid);
   const f = pFiles(pid);
+  recoverPending(f); // A2-04：上次提交若中断，先按 pending 恢复到完整旧版或完整新版
   const project = readJson(f.projectFile, null);
   if (!project) fail(404, `项目不存在：${pid}`);
   const state = readJson(f.stateFile, null);
@@ -438,6 +441,21 @@ function pickRoom(ctx, args, kind) {
   if (any) return any;
   fail(400, `项目里还没有${KIND_LABEL[kind]}工作区（先 room.create {kind:"${kind}", name:"…"}）`);
 }
+// A1（2027-01-01）：文档统一查找与可写性核对。指定 docId 已失效一律 404，
+// 绝不回退到活动文档；「缺省回退」只留给动作目录里 docId 标为可选（string?）的动作。
+function findDoc(r, args, { fallback = false } = {}) {
+  if (args && args.docId) {
+    const doc = r.docs.find((d) => d.id === args.docId);
+    if (!doc) fail(404, `指定的文档不存在或已删除（docId: ${args.docId}）。请重新选文档（doc.select）或新建（doc.create）；本次动作未写入任何内容`);
+    return doc;
+  }
+  if (fallback) {
+    const doc = r.docs.find((d) => d.id === r.activeDocId);
+    if (!doc) fail(404, '未指定 docId 且文档台当前没有活动文档（先 doc.create 或 doc.select）');
+    return doc;
+  }
+  fail(400, '需要 docId（或先 doc.select 设定活动文档再省略）');
+}
 function findCanvasItem(st, itemId) {
   for (const r of st.rooms) {
     if (r.kind !== 'canvas') continue;
@@ -460,6 +478,13 @@ function overlap(a, b, pad = 14) {
 }
 function findSlot(room, w, h, anchor) {
   const live = room.items.filter((i) => !i.deleted);
+  const estMarkHLocal = (t) => 46 + Math.ceil(String(t || '').length / 11) * 23;
+  // L1：占位含挂卡批注（右侧 246 扩展），新卡自动找位不得落在批注上
+  const occBox = (it) => {
+    const ms = room.marks.filter((m) => m.anchor && m.anchor.itemId === it.id);
+    const stackH = ms.reduce((s, m) => s + estMarkHLocal(m.text) + 8, 0);
+    return { x: it.x, y: it.y, w: (it.w || 240) + (ms.length ? 246 : 0), h: Math.max(itemHeight(it), stackH) };
+  };
   let x, y;
   if (anchor) {
     x = anchor.x + (anchor.w || 240) + 40; y = anchor.y;
@@ -467,11 +492,11 @@ function findSlot(room, w, h, anchor) {
     x=live[0].x;
     y=live[0].y+Math.max(155,itemHeight(live[0]))+28;
   } else if (live.length) {
-    const maxX = live.reduce((m, i) => Math.max(m, i.x + (i.w || 240)), 0);
+    const maxX = live.reduce((m, i) => Math.max(m, i.x + (i.w || 240) + (room.marks.some((mk) => mk.anchor?.itemId === i.id) ? 246 : 0)), 0);
     x = maxX + 40; y = Math.min(...live.map((i) => i.y));
   } else { x = 60; y = 60; }
   let guard = 0;
-  while (guard++ < 80 && live.some((it) => overlap({ x, y, w, h }, boxOfItem(it)))) y += Math.max(140, h) + 30;
+  while (guard++ < 80 && live.some((it) => overlap({ x, y, w, h }, occBox(it)))) y += Math.max(140, h) + 30;
   return { x: Math.round(x), y: Math.round(y) };
 }
 function markStackY(room, it, text) {
@@ -500,6 +525,24 @@ function contentBox(room) {
     if (it.deleted || hidden.has(it.id)) continue;
     xs.push(it.x); ys.push(it.y); xe.push(it.x + (it.w || 240)); ye.push(it.y + itemHeight(it));
   }
+  // L1（2027-01-01）：全览/适配须包含挂在卡上的可见批注（右侧 18 偏移 + 228 宽，按实际高度堆叠）
+  const anchoredMarks = room.marks.filter((m) => m.anchor && m.anchor.itemId);
+  const byItem = new Map();
+  for (const m of anchoredMarks) {
+    if (!byItem.has(m.anchor.itemId)) byItem.set(m.anchor.itemId, []);
+    byItem.get(m.anchor.itemId).push(m);
+  }
+  for (const [itemId, ms] of byItem) {
+    const it = room.items.find((i) => i.id === itemId);
+    if (!it || it.deleted || hidden.has(it.id)) continue;
+    let my = it.y;
+    for (const m of ms) {
+      const mh = estimateMarkH(m.text);
+      const mx = it.x + (it.w || 240) + 18;
+      xs.push(mx); ys.push(my); xe.push(mx + 228); ye.push(my + mh);
+      my += mh + 8;
+    }
+  }
   for (const m of room.marks) {
     if (m.anchor && m.anchor.itemId) continue;
     xs.push(m.anchor.x); ys.push(m.anchor.y); xe.push(m.anchor.x + 210); ye.push(m.anchor.y + 90);
@@ -523,8 +566,10 @@ function replacePreview(ctx,it,html) {
   const htmlStr = String(html);
   if (Buffer.byteLength(htmlStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
   const fn = 'pv_'+it.id+'_'+crypto.randomUUID()+'.html';
+  const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
   fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-  fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), htmlStr, 'utf8');
+  fs.writeFileSync(fullFn, htmlStr, 'utf8');
+  if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
   if(it.assetFile && it.asset) (it.versions??=[]).push({asset:it.asset,assetFile:it.assetFile,archivedAt:nowIso()});
   delete it.url;
   it.previewMode = 'html'; it.assetFile = fn; it.asset = `/p/${ctx.id}/raw/${fn}`;
@@ -535,8 +580,35 @@ import {collect} from './lib/concepts.mjs';
 import {warmth} from './lib/teaching-style.mjs';
 import { guardLearning, learn, needsPass } from './lib/learning.mjs';
 import { askModel } from './lib/llm.mjs';
+// A2（2027-01-01）：普通单次操作视作一步事务——失败整体回滚，缓存只接收成功结果。
+// 批次（deferCommit）或已在事务内时直接跑核心；外层统一管理快照/提交/回滚。
 function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio.owner }, opts = {}) {
   const ctx = loadProject(pid);
+  if (opts.deferCommit || ctx._tx?.active) {
+    return invokeCore(pid, action, rawArgs, actor, opts, ctx);
+  }
+  const snap = beginTx(ctx);
+  try {
+    const out = invokeCore(pid, action, rawArgs, actor, { ...opts, deferCommit: true }, ctx);
+    commitSingleTx(pid, ctx, action, actor, out);
+    return out;
+  } catch (e) {
+    rollbackTx(ctx, snap);
+    throw e;
+  } finally {
+    ctx._tx = snap.prevTx; // 事务标志必须恢复，否则后续动作误以为在批内而不落盘
+  }
+}
+
+function commitSingleTx(pid, ctx, action, actor, out) {
+  const st = ctx.state;
+  if (out && out.result && out.result.skippedWrite) return; // 零写盘动作（无可清理）保持原语义：不 rev、不落盘、不推送
+  if (!out || !out._ev) { writeJson(pFiles(pid).stateFile, st); return; } // ui.set 等提前返回的手势回写：只落 ui，不 rev、不广播（同原行为）
+  commitTx(ctx, { eventsFile: pFiles(pid).eventsFile, stateFile: pFiles(pid).stateFile, projectFile: pFiles(pid).projectFile, pendingFile: pFiles(pid).pendingFile });
+  publish(pid, 'state', { rev: st.meta.rev, uiSeq: st.ui?.seq || 0, action, actor: actor.name, summary: out._ev.summary, ref: out._ev.ref });
+}
+
+function invokeCore(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio.owner }, opts = {}, ctx = loadProject(pid)) {
   const st = ctx.state;
   const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
   const cap = CAPABILITIES.find((c) => c.action === action);
@@ -937,6 +1009,14 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
 
       guardRoomWrite(st, actor, r.id, 'item.update');      if (it.deleted) fail(400, '卡片已删除，先 item.restore');
       if(args.expectedText!==undefined&&it.text!==args.expectedText)fail(409,'便签已变化，请重新核对');
+      // A2（2027-01-01）：可提前完成的校验前移——先拒无效输入，再做任何字段改动（失败零副作用）
+      if (args.url !== undefined && it.kind === 'preview' && !/^(https?:\/\/|\/)/i.test(String(args.url).trim())) fail(400, 'url 必须以 http://、https:// 或 / 开头');
+      if (args.svg !== undefined && it.kind === 'svg') {
+        const svgStr = String(args.svg);
+        if (Buffer.byteLength(svgStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'SVG 源码超过 2MB 上限');
+        if (!/<svg[\s>]/i.test(svgStr)) fail(400, 'svg 字段必须包含合法 <svg> 标签');
+      }
+      if (args.html !== undefined && it.kind === 'preview' && Buffer.byteLength(String(args.html), 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
       for (const k of ['title', 'caption', 'color', 'role']) if (args[k] !== undefined) it[k] = String(args[k]);
       if (args.text !== undefined) it.text = normText(args.text);
       if (args.summary !== undefined) it.summary = String(args.summary).slice(0, 600);
@@ -964,11 +1044,11 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
       }
       if (args.svg !== undefined && it.kind === 'svg') {
         const svgStr = String(args.svg);
-        if (Buffer.byteLength(svgStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'SVG 源码超过 2MB 上限');
-        if (!/<svg[\s>]/i.test(svgStr)) fail(400, 'svg 字段必须包含合法 <svg> 标签');
         const fn = it.assetFile || `svg_${it.id}.svg`;
+        const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
         fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-        fs.writeFileSync(path.join(pFiles(ctx.id).assetsDir, fn), svgStr, 'utf8');
+        fs.writeFileSync(fullFn, svgStr, 'utf8');
+        if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
         it.assetFile = fn; it.asset = `/p/${ctx.id}/assets/${fn}`;
         it.assetRev = (it.assetRev || 0) + 1;
       }
@@ -1070,8 +1150,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
           const marksH = r.marks.filter((m) => m.anchor && m.anchor.itemId === it.id).reduce((s, m) => s + estimateMarkH(m.text) + 8, 0);
           minX = Math.min(minX, it.x);
           minY = Math.min(minY, it.y);
-          maxX = Math.max(maxX, it.x + (it.w || 240));
-          maxY = Math.max(maxY, it.y + itemHeight(it) + marksH);
+          maxX = Math.max(maxX, it.x + (it.w || 240) + (marksH ? 246 : 0)); // L1：含卡旁批注宽
+          maxY = Math.max(maxY, it.y + Math.max(itemHeight(it), marksH));
         }
         x = Math.round(minX - pad);
         y = Math.round(minY - pad - 14);
@@ -1176,12 +1256,22 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
 
       guardRoomWrite(st, actor, r.id, 'canvas.arrange');      const live = r.items.filter((i) => !i.deleted);
       if (!live.length) fail(400, '画布上没有卡片可排');
+      // L2（2027-01-01）：预览模式——在内存上先算排版，随后整体还原并返回移动计划；零写盘、零事件、零 rev。
+      const preview = args.preview === true;
+      const prevPos = preview ? live.map((it) => ({ id: it.id, x: it.x, y: it.y })) : null;
+      const prevZones = preview ? structuredClone(r.zones || []) : null;
+      const prevCam = preview && st.ui.cam ? { ...st.ui.cam } : null;
+      const prevSeq = preview ? st.ui.seq : 0;
+      let builtAutoZones = null; // L2：本次排版生成的自动分区（标 auto,应用时只替换自动区）
       const liveMap = new Map(live.map((it) => [it.id, it]));
-      const totalHOf = (it) => {
-        const marksH = r.marks.filter((m) => m.anchor && m.anchor.itemId === it.id).reduce((s, m) => s + estimateMarkH(m.text) + 8, 0);
-        return itemHeight(it) + marksH;
-      };
-      const wOf = (it) => it.w || 240;
+      // L1（2027-01-01）：总占地=卡片与挂卡可见贴纸的最小包围矩形。
+      // 批注钉在卡片右侧（偏移 18 + 宽 228），从卡顶向下按实际高度堆叠：
+      //   占位宽 = 卡宽 + 246（有批注时）；占位高 = max(卡高, 批注堆叠总高)。
+      const marksOf = (it) => r.marks.filter((m) => m.anchor && m.anchor.itemId === it.id);
+      const marksStackH = (it) => marksOf(it).reduce((s, m) => s + estimateMarkH(m.text) + 8, 0);
+      const totalHOf = (it) => Math.max(itemHeight(it), marksStackH(it));
+      const occWOf = (it) => (it.w || 240) + (marksOf(it).length ? 246 : 0);
+      const wOf = (it) => it.w || 240; // 连线锚点与命中仍用卡片本体
       const validEdges = (r.edges || []).filter((e) => liveMap.has(e.from) && liveMap.has(e.to) && e.from !== e.to);
       let mode = ['auto', 'tree', 'flow', 'sections', 'grid'].includes(args.mode) ? args.mode : 'auto';
       if (mode === 'auto') mode = validEdges.length ? 'tree' : 'sections';
@@ -1246,7 +1336,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
           const g = depth === 0 ? gapY + 12 : depth === 1 ? gapY + 4 : gapY;
           const totalKids = kids.reduce((s, cid, i) => s + (subH.get(cid) || hOf(cid)) + (i > 0 ? g : 0), 0);
           let cy = topY + (totH - totalKids) / 2;
-          const nx = x + wOf(it) + gapX;
+          const nx = x + occWOf(it) + gapX;
           for (const cid of kids) {
             place(cid, depth + 1, nx, cy);
             cy += (subH.get(cid) || hOf(cid)) + g;
@@ -1264,13 +1354,13 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         for (const it of visLive) {
           if (placed.has(it.id)) continue;
           it.x = ox; it.y = Math.round(curY + 24);
-          ox += wOf(it) + 32;
+          ox += occWOf(it) + 32;
         }
         if (args.autoFit !== false) {
           let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
           for (const it of visLive) {
             x1 = Math.min(x1, it.x); y1 = Math.min(y1, it.y);
-            x2 = Math.max(x2, it.x + wOf(it)); y2 = Math.max(y2, it.y + hOf(it.id));
+            x2 = Math.max(x2, it.x + occWOf(it)); y2 = Math.max(y2, it.y + hOf(it.id));
           }
           if (Number.isFinite(x1)) {
             st.ui.cam = fitCamTo(st, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, 1.0);
@@ -1327,7 +1417,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         if (dir === 'LR') {
           const colMetrics = sortedLayers.map((l) => {
             const items = layers.get(l);
-            const colW = items.reduce((m, it) => Math.max(m, wOf(it)), 0);
+            const colW = items.reduce((m, it) => Math.max(m, occWOf(it)), 0);
             const colH = items.reduce((s, it) => s + totalHOf(it), 0) + gapY * Math.max(0, items.length - 1);
             return { items, colW, colH };
           });
@@ -1345,7 +1435,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         } else {
           const rowMetrics = sortedLayers.map((l) => {
             const items = layers.get(l);
-            const rowW = items.reduce((s, it) => s + wOf(it), 0) + gapX * Math.max(0, items.length - 1);
+            const rowW = items.reduce((s, it) => s + occWOf(it), 0) + gapX * Math.max(0, items.length - 1);
             const rowH = items.reduce((m, it) => Math.max(m, totalHOf(it)), 0);
             return { items, rowW, rowH };
           });
@@ -1355,7 +1445,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
             let cx = 60 + Math.round((maxRowW - row.rowW) / 2);
             for (const it of row.items) {
               it.x = Math.round(cx); it.y = Math.round(cy);
-              cx += wOf(it) + gapX;
+              cx += occWOf(it) + gapX;
               flowMaxY = Math.max(flowMaxY, it.y + totalHOf(it));
             }
             cy += row.rowH + gapY;
@@ -1365,22 +1455,23 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
         if (isolated.length) {
           let ix = 60, iy = Math.round(flowMaxY + 90), rowH = 0;
           for (const it of isolated) {
-            if (ix > 60 && ix + wOf(it) > 1640) { ix = 60; iy += rowH + gapY; rowH = 0; }
+            if (ix > 60 && ix + occWOf(it) > 1640) { ix = 60; iy += rowH + gapY; rowH = 0; }
             it.x = Math.round(ix); it.y = Math.round(iy);
-            ix += wOf(it) + 36; rowH = Math.max(rowH, totalHOf(it));
+            ix += occWOf(it) + 36; rowH = Math.max(rowH, totalHOf(it));
           }
         }
         if (args.autoZones === true) {
-          r.zones = [];
+          const autoZ = [];
           const wrapGroup = (name, grp) => {
             if (!grp.length) return;
             const pad = 34;
             const minX = Math.min(...grp.map((i) => i.x)), minY = Math.min(...grp.map((i) => i.y));
-            const maxX = Math.max(...grp.map((i) => i.x + wOf(i))), maxY = Math.max(...grp.map((i) => i.y + totalHOf(i)));
-            r.zones.push({ id: shortId('z'), name, x: minX - pad, y: minY - pad - 14, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 + 14 });
+            const maxX = Math.max(...grp.map((i) => i.x + occWOf(i))), maxY = Math.max(...grp.map((i) => i.y + totalHOf(i)));
+            autoZ.push({ id: shortId('z'), name, x: minX - pad, y: minY - pad - 14, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 + 14, auto: true });
           };
           wrapGroup('主链路拓扑', live.filter((i) => connectedIds.has(i.id)));
           wrapGroup('补充卡片', isolated);
+          builtAutoZones = autoZ;
         }
       } else if (mode === 'sections') {
         const groups = [
@@ -1394,20 +1485,20 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
           let sx = 60, rowH = 0;
           const startY = sy;
           for (const it of g.items) {
-            if (sx > 60 && sx + wOf(it) > 1640) { sx = 60; sy += rowH + gapY; rowH = 0; }
+            if (sx > 60 && sx + occWOf(it) > 1640) { sx = 60; sy += rowH + gapY; rowH = 0; }
             it.x = Math.round(sx); it.y = Math.round(sy);
-            sx += wOf(it) + 38; rowH = Math.max(rowH, totalHOf(it));
+            sx += occWOf(it) + 38; rowH = Math.max(rowH, totalHOf(it));
           }
           const endY = sy + rowH;
           const pad = 32;
           const minX = Math.min(...g.items.map((i) => i.x));
-          const maxX = Math.max(...g.items.map((i) => i.x + wOf(i)));
+          const maxX = Math.max(...g.items.map((i) => i.x + occWOf(i)));
           builtZones.push({ id: shortId('z'), name: g.name, x: minX - pad, y: startY - pad - 12, w: maxX - minX + pad * 2, h: endY - startY + pad * 2 + 12 });
           sy = endY + 96;
         }
-        if (args.autoZones !== false) r.zones = builtZones;
+        if (args.autoZones !== false) builtAutoZones = builtZones.map((z) => ({ ...z, auto: true }));
       } else {
-        const rows = live.map((it) => ({ it, w: wOf(it), h: totalHOf(it) + 14 }))
+        const rows = live.map((it) => ({ it, w: occWOf(it), h: totalHOf(it) + 14 }))
           .sort((a, b) => (a.it.y - b.it.y) || (a.it.x - b.it.x));
         const startX = 50, startY = 60, maxW = 1560;
         let x = startX, y = startY, rowH = 0;
@@ -1417,7 +1508,25 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
           x += m.w + 36; rowH = Math.max(rowH, m.h);
         }
       }
-      st.ui.cam = fitCamTo(st, contentBox(r), 1.0);
+      // L2：自动分区标记 auto:true——重建时只替换自动区，手工分区（含旧档无标记区）一律保留
+      const manualZones = (r.zones || []).filter((z) => !z.auto);
+      if (builtAutoZones) r.zones = [...manualZones, ...builtAutoZones];
+      if (preview) {
+        const moves = [];
+        for (const p of prevPos) {
+          const it = liveMap.get(p.id);
+          if (!it) continue;
+          if (it.x !== p.x || it.y !== p.y) moves.push({ id: p.id, x: it.x, y: it.y, from: { x: p.x, y: p.y } });
+          it.x = p.x; it.y = p.y;
+        }
+        const computedZones = structuredClone(r.zones || []);
+        const computedCam = st.ui.cam ? { ...st.ui.cam } : null;
+        r.zones = prevZones;
+        if (prevCam) st.ui.cam = prevCam;
+        st.ui.seq = prevSeq;
+        return { ok: true, result: { preview: true, mode, count: live.length, moves, zones: computedZones, cam: computedCam, skippedWrite: true }, project: ctx.project, state: st };
+      }
+      if (args.autoFit !== false) st.ui.cam = fitCamTo(st, contentBox(r), 1.0); // L2：明确关闭自动适配时保留用户视角
       st.ui.seq += 1;
       say(`智能整体排版（${mode}${mode === 'flow' ? ' · ' + dir : ''}，${live.length} 张卡）`, null, r);
       result = { mode, count: live.length, cam: st.ui.cam, zones: r.zones || [] };
@@ -1439,8 +1548,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'doc.rename': {
       const r = pickRoom(ctx, args, 'desk');
 
-      guardRoomWrite(st, actor, r.id, 'doc.rename');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
-      if (!doc) fail(404, '找不到文档');
+      guardRoomWrite(st, actor, r.id, 'doc.rename');      const doc = findDoc(r, args);
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，请先解锁（doc.setStatus）`);
       const title = String(args.title || '').trim(); if (!title) fail(400, '文档标题不能为空');
       doc.title = title.slice(0, 80); doc.updatedAt = nowIso();
@@ -1451,7 +1559,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'doc.delete': {
       const r = pickRoom(ctx, args, 'desk');
 
-      guardRoomWrite(st, actor, r.id, 'doc.delete');      const doc = r.docs.find((d) => d.id === args.docId); if (!doc) fail(404, '找不到文档');
+      guardRoomWrite(st, actor, r.id, 'doc.delete');      const doc = findDoc(r, args);
       r.docs = r.docs.filter((d) => d.id !== doc.id);
       if (r.activeDocId === doc.id) r.activeDocId = r.docs[0]?.id || null;
       say(`删除文档《${doc.title}》`, doc.id, r);
@@ -1460,7 +1568,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
     case 'doc.select': {
       const r = pickRoom(ctx, args, 'desk');
-      const doc = r.docs.find((d) => d.id === args.docId); if (!doc) fail(404, '找不到文档');
+      const doc = findDoc(r, args);
       r.activeDocId = doc.id;
       say(`打开文档《${doc.title}》`, doc.id, r);
       result = { docId: doc.id };
@@ -1469,8 +1577,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'doc.append': {
       const r = pickRoom(ctx, args, 'desk');
 
-      guardRoomWrite(st, actor, r.id, 'doc.append');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
-      if (!doc) fail(404, '找不到文档');
+      guardRoomWrite(st, actor, r.id, 'doc.append');      const doc = findDoc(r, args, { fallback: true });
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能追加；先让人解锁（doc.setStatus=draft）`);
       const parts = normText(args.text || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
       if (!parts.length) fail(400, '要追加的内容不能为空');
@@ -1484,8 +1591,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'doc.block.update': {
       const r = pickRoom(ctx, args, 'desk');
 
-      guardRoomWrite(st, actor, r.id, 'doc.block.update');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
-      if (!doc) fail(404, '找不到文档');
+      guardRoomWrite(st, actor, r.id, 'doc.block.update');      const doc = findDoc(r, args);
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能改写`);
       const bk = doc.blocks.find((b) => b.id === args.blockId); if (!bk) fail(404, '找不到段落：' + args.blockId);
       if (args.text === undefined) fail(400, '需要 text');
@@ -1497,8 +1603,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'doc.block.delete': {
       const r = pickRoom(ctx, args, 'desk');
 
-      guardRoomWrite(st, actor, r.id, 'doc.block.delete');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
-      if (!doc) fail(404, '找不到文档');
+      guardRoomWrite(st, actor, r.id, 'doc.block.delete');      const doc = findDoc(r, args);
       if (doc.status === 'locked') fail(423, `《${doc.title}》已锁定，不能删段`);
       const i = doc.blocks.findIndex((b) => b.id === args.blockId); if (i < 0) fail(404, '找不到段落：' + args.blockId);
       doc.blocks.splice(i, 1); doc.updatedAt = nowIso();
@@ -1509,8 +1614,7 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     case 'doc.setStatus': {
       const r = pickRoom(ctx, args, 'desk');
 
-      guardRoomWrite(st, actor, r.id, 'doc.setStatus');      const doc = r.docs.find((d) => d.id === args.docId) || r.docs.find((d) => d.id === r.activeDocId);
-      if (!doc) fail(404, '找不到文档');
+      guardRoomWrite(st, actor, r.id, 'doc.setStatus');      const doc = findDoc(r, args);
       const s = String(args.status || '');
       if (!['draft', 'final', 'locked'].includes(s)) fail(400, 'status 只能是 draft / final / locked');
       doc.status = s; doc.updatedAt = nowIso();
@@ -2093,13 +2197,8 @@ function invoke(pid, action, rawArgs = {}, actor = { kind: 'human', name: studio
     }
   }
   if (!UI_ONLY.has(action)) pushEvent(ctx, actor, action, evText || action, evRef, evRoom || activeRoomOf(st));
-  if (!opts.deferCommit) {
-    st.meta.rev += 1;
-    st.meta.updatedAt = nowIso();
-    saveCtx(ctx);
-    publish(pid, 'state', { rev: st.meta.rev, uiSeq: st.ui?.seq || 0, action, actor: actor.name, summary: evText || action, ref: evRef });
-  }
-  return { ok: true, result, project: ctx.project, state: st };
+  // deferCommit 路径的提交统一由外层做（单步事务 commitSingleTx / 批次 finalize），核心内不写盘
+  return { ok: true, result, project: ctx.project, state: st, _ev: { summary: evText || action, ref: evRef || null } };
 }
 
 // v1.5.0：动作失败时把说明/提醒落盘（按磁盘状态写，避免把改了一半的内存写进去），并给调用方带回 explain/hint
@@ -3316,13 +3415,7 @@ const server = http.createServer(async (req, res) => {
           fail,
           execOne: (actName, actArgs, actActor) => invoke(pid, actName, actArgs, actActor, { deferCommit: true }).result,
           finalize: ({ count, elapsedMs, tx }) => {
-            ctx.state.meta.rev += 1;
-            ctx.state.meta.updatedAt = nowIso();
-            if (tx && tx.events.length) {
-              const chunk = tx.events.map((ev) => JSON.stringify(ev) + '\n').join('');
-              fs.appendFileSync(pFiles(pid).eventsFile, chunk, 'utf8');
-            }
-            saveCtx(ctx);
+            commitTx(ctx, { eventsFile: pFiles(pid).eventsFile, stateFile: pFiles(pid).stateFile, projectFile: pFiles(pid).projectFile, pendingFile: pFiles(pid).pendingFile });
             publish(pid, 'state', { rev: ctx.state.meta.rev, uiSeq: ctx.state.ui?.seq || 0, action: 'studio.batch', actor: actor.name, count, elapsedMs });
             return { rev: ctx.state.meta.rev };
           },

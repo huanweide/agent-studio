@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const IS_CI = process.argv.includes('--ci');
+// CI 模式下指向临时数据目录（供测试直读磁盘文件，等价全新进程冷读）
+let CI_DATA_DIR = null;
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SHOT_DIR = process.env.STUDIO_SHOT_DIR || path.join(ROOT, 'docs', 'screenshots');
 
@@ -187,6 +189,390 @@ async function testProtocolAndSecurity() {
       action: 'doc.append', args: { roomId: workDesk.id, docId, text: '禁止写入' },
     });
     assert.equal(append423.status, 423);
+
+    // ---- A1(2027-01-01):过期 docId 必须 404 且不误写活动文档;缺省语义仅 doc.append 保留 ----
+    {
+      const mkDoc = async (title, text) => {
+        const r = await req('POST', `/api/projects/${pid}/agent`, {
+          action: 'doc.create', args: { roomId: workDesk.id, title, text },
+        });
+        assert.equal(r.status, 200);
+        return r.data.result.doc.id;
+      };
+      const deskOf = async () => {
+        const s = await req('GET', `/api/projects/${pid}/state`);
+        return s.data.state.rooms.find((r) => r.id === workDesk.id);
+      };
+      const idA = await mkDoc('甲', '甲原文');
+      const idB = await mkDoc('乙', '乙原文');
+      const deskPre = await deskOf();
+      const bBlockId = deskPre.docs.find((d) => d.id === idB).blocks[0].id; // 乙的真实段落号
+      const del = await req('POST', `/api/projects/${pid}/agent`, {
+        action: 'doc.delete', args: { roomId: workDesk.id, docId: idA },
+      });
+      assert.equal(del.status, 200);
+      const staleSt = [
+        ['doc.append', { docId: idA, text: '只应属于甲' }],
+        ['doc.rename', { docId: idA, title: '串改名' }],
+        ['doc.setStatus', { docId: idA, status: 'locked' }],
+        ['doc.block.update', { docId: idA, blockId: bBlockId, text: '串写' }],
+        ['doc.block.delete', { docId: idA, blockId: bBlockId }],
+      ];
+      for (const [action, extra] of staleSt) {
+        const r = await req('POST', `/api/projects/${pid}/agent`, {
+          action, args: { roomId: workDesk.id, ...extra },
+        });
+        assert.equal(r.status, 404, `${action} 用已删编号应 404,实际 ${r.status}: ${JSON.stringify(r.data)}`);
+      }
+      const deskNow = await deskOf();
+      const bNow = deskNow.docs.find((d) => d.id === idB);
+      assert.deepEqual(bNow.blocks.map((b) => b.text), ['乙原文'], '乙正文不得被误写');
+      assert.equal(bNow.title, '乙', '乙标题不得被串改');
+      assert.equal(bNow.status, 'draft', '乙状态不得被串改');
+      assert.notEqual(deskNow.activeDocId, idA, 'activeDocId 不应指向已删文档');
+      const def = await req('POST', `/api/projects/${pid}/agent`, {
+        action: 'doc.append', args: { roomId: workDesk.id, text: '缺省追加' },
+      });
+      assert.equal(def.status, 200, '不传 docId 的 doc.append 应回退活动文档（目录允许的缺省语义）');
+      const desk2 = await deskOf();
+      const b2 = desk2.docs.find((d) => d.id === idB);
+      assert.ok(b2.blocks.some((b) => b.text === '缺省追加'), '缺省追加应落到当前活动文档');
+      console.log('   ✓ A1 过期 docId 404 不误写 + append 缺省语义保留');
+    }
+
+    // ---- A2(2027-01-01):单次失败不落盘(三次读一致) + 批次回滚含 project 与素材 ----
+    {
+      const findItem = (state, iid) => state.rooms.flatMap((r) => r.items || []).find((i) => i.id === iid);
+      const note = await req('POST', `/api/projects/${pid}/agent`, {
+        action: 'item.add', args: { roomId: workCanvas.id, kind: 'preview', title: '原题', html: '<!doctype html><html><body><h1>原题</h1></body></html>' },
+      });
+      assert.equal(note.status, 200);
+      const nid = note.data.result.item.id;
+      const bad = await req('POST', `/api/projects/${pid}/agent`, {
+        action: 'item.update', args: { id: nid, title: '错误题', url: '无效网址' },
+      });
+      assert.equal(bad.status, 400, '无效网址必须 400');
+      // ① 失败立即读(内存缓存)
+      const rd1 = await req('GET', `/api/projects/${pid}/state`);
+      assert.equal(findItem(rd1.data.state, nid).title, '原题', '失败后立即读:内存缓存不得带脏改动');
+      // ② 无关新增后读(触发下一次提交)
+      await req('POST', `/api/projects/${pid}/agent`, {
+        action: 'item.add', args: { roomId: workCanvas.id, kind: 'note', title: '无关便签' },
+      });
+      const rd2 = await req('GET', `/api/projects/${pid}/state`);
+      assert.equal(findItem(rd2.data.state, nid).title, '原题', '无关新增后读:失败改动不得随下一次写盘落盘');
+      assert.ok((rd2.data.state.notices || []).some((n) => n.kind === 'error' && /url/.test(n.text || '')), '失败应单独记错误提醒');
+      // ③ 磁盘直读(绕过缓存,等价全新进程冷读;仅 CI 隔离目录可直读)
+      if (CI_DATA_DIR) {
+        const raw = JSON.parse(fs.readFileSync(path.join(CI_DATA_DIR(), 'projects', pid, 'state.json'), 'utf8'));
+        assert.equal(findItem(raw, nid).title, '原题', '磁盘直读:不得含失败改动');
+      }
+      // 样例二:批次改项目名后失败,project 必须随事务回滚
+      const projBad = await req('POST', `/api/projects/${pid}/batch`, {
+        author: 'A2Test',
+        ops: [
+          { action: 'project.update', args: { name: '新名' } },
+          { action: 'item.add', args: { roomId: workCanvas.id, kind: 'note', text: '$missing' } },
+        ],
+      });
+      assert.equal(projBad.status, 400);
+      const rd3 = await req('GET', `/api/projects/${pid}`);
+      assert.equal(rd3.data.project.name, '__verify_tmp__', '批次失败后项目名不得残留(回滚须含 project)');
+      // 样例三:批次内替换预览后失败,素材文件须随事务清理
+      const pv = await req('POST', `/api/projects/${pid}/agent`, {
+        action: 'item.add', args: { roomId: workCanvas.id, kind: 'preview', title: '素材样例', html: '<!doctype html><html><body><h1>v1</h1></body></html>' },
+      });
+      assert.equal(pv.status, 200);
+      const pvId = pv.data.result.item.id;
+      const pvBad = await req('POST', `/api/projects/${pid}/batch`, {
+        author: 'A2Test',
+        ops: [
+          { action: 'item.update', args: { id: pvId, html: '<!doctype html><html><body><h1>v2</h1></body></html>' } },
+          { action: 'item.add', args: { roomId: workCanvas.id, kind: 'note', text: '$missing' } },
+        ],
+      });
+      assert.equal(pvBad.status, 400);
+      const rd4 = await req('GET', `/api/projects/${pid}/state`);
+      assert.equal(findItem(rd4.data.state, pvId).assetRev, 1, '批次失败后预览版本不得前进');
+      if (CI_DATA_DIR) {
+        const assetsDir = path.join(CI_DATA_DIR(), 'projects', pid, 'assets');
+        const files = fs.existsSync(assetsDir) ? fs.readdirSync(assetsDir) : [];
+        const pvFiles = files.filter((f) => f.startsWith('pv_' + pvId));
+        assert.equal(pvFiles.length, 1, `批次失败后素材目录应回滚到 1 个预览文件,实际: ${pvFiles.join(',')}`);
+      }
+      console.log('   ✓ A2 单次失败不落盘(三次读一致) + 批次回滚含 project/素材');
+    }
+
+    // ---- A2-03(2027-01-01):批次第二步故意失败——原名/事件/序号/素材字节不变;全局动作拒绝组合;成功只推一次 ----
+    {
+      const eventsPath = () => path.join(CI_DATA_DIR(), 'projects', pid, 'events.jsonl');
+      const readEvents = () => (fs.existsSync(eventsPath()) ? fs.readFileSync(eventsPath(), 'utf8').split('\n').filter(Boolean) : []);
+      const before = await req('GET', `/api/projects/${pid}/state`);
+      const revBefore = before.data.state.meta.rev;
+      const evLinesBefore = CI_DATA_DIR ? readEvents().length : null;
+      const assetsBefore = CI_DATA_DIR ? fs.readdirSync(path.join(CI_DATA_DIR(), 'projects', pid, 'assets')).sort().join('|') : null;
+      const batchFail = await req('POST', `/api/projects/${pid}/batch`, {
+        author: 'A2T3',
+        ops: [
+          { action: 'project.update', args: { name: '第二步会失败的名字' } },
+          { action: 'item.add', args: { roomId: workCanvas.id, kind: 'note', text: '$missing' } },
+        ],
+      });
+      assert.equal(batchFail.status, 400);
+      const after = await req('GET', `/api/projects/${pid}/state`);
+      assert.equal(after.data.state.meta.rev, revBefore, '批次失败后 rev 不得前进');
+      if (CI_DATA_DIR) {
+        assert.equal(readEvents().length, evLinesBefore, '批次失败后 events.jsonl 不得新增');
+        const assetsAfter = fs.readdirSync(path.join(CI_DATA_DIR(), 'projects', pid, 'assets')).sort().join('|');
+        assert.equal(assetsAfter, assetsBefore, '批次失败后素材文件字节级不变(无孤儿文件)');
+        assert.ok(!readEvents().some((ln) => ln.includes('第二步会失败的名字')), '失败批次的临时名不得写入事件');
+      }
+      // 全局副作用动作:批次开头拒绝组合,保留单项入口
+      const libBatch = await req('POST', `/api/projects/${pid}/batch`, {
+        author: 'A2T3',
+        ops: [
+          { action: 'library.upsert', args: { items: [{ term: 'A2T3词条', domain: '测试' }] } },
+          { action: 'item.add', args: { roomId: workCanvas.id, kind: 'note', text: 'x' } },
+        ],
+      });
+      assert.equal(libBatch.status, 400, 'library.upsert 混入批次应开头拒绝');
+      const libSingle = await req('POST', `/api/projects/${pid}/agent`, {
+        action: 'library.upsert', args: { items: [{ term: 'A2T3词条', domain: '测试' }] },
+      });
+      assert.equal(libSingle.status, 200, '单项入口保持可用');
+      // 成功批次只推一次:重建基线后跑成功批次,delta 队列里只出现一条 studio.batch
+      const revNow = (await req('GET', `/api/projects/${pid}/state`)).data.state.meta.rev;
+      const ok = await req('POST', `/api/projects/${pid}/batch`, {
+        author: 'A2T3',
+        ops: [{ action: 'item.add', args: { roomId: workCanvas.id, kind: 'note', title: '成功批次' } }],
+      });
+      assert.equal(ok.status, 200);
+      const deltas = (await req('GET', `/api/projects/${pid}/delta?sinceRev=${revNow}`)).data;
+      const batchPushes = (deltas.items || deltas.deltas || []).filter((d) => d.action === 'studio.batch');
+      assert.equal(batchPushes.length, 1, `成功批次应只推一次,实际 ${batchPushes.length}`);
+      console.log('   ✓ A2-03 批次失败零副作用(事件/序号/素材) + 全局动作拒绝组合 + 成功只推一次');
+    }
+
+    // ---- A2-04(2027-01-01):中断恢复——重启只会得到完整旧版或完整新版;重复恢复无新事件 ----
+    if (CI_DATA_DIR) {
+      const mkServer = async () => {
+        const port = await getFreePort();
+        const proc = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
+          env: { ...process.env, PORT: String(port), STUDIO_DATA: CI_DATA_DIR() },
+          stdio: 'ignore',
+        });
+        await waitForHealth(`http://127.0.0.1:${port}`);
+        return { port, proc };
+      };
+      const reqTo = (port, urlPath) => fetch(`http://127.0.0.1:${port}${urlPath}`).then(async (r) => ({ status: r.status, data: await r.json().catch(() => null) }));
+      const waitDead = (proc) => new Promise((r) => { proc.once('exit', r); proc.kill(); setTimeout(r, 1500); });
+      const projDir = path.join(CI_DATA_DIR(), 'projects', pid);
+      const readLocal = (name) => { try { return JSON.parse(fs.readFileSync(path.join(projDir, name), 'utf8')); } catch { return null; } };
+      const writeLocal = (name, obj) => fs.writeFileSync(path.join(projDir, name), JSON.stringify(obj));
+      const countEvents = () => { try { return fs.readFileSync(path.join(projDir, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).length; } catch { return 0; } };
+      const itemsOf = (state) => state.rooms.flatMap((r) => r.items || []);
+
+      // 场景 a:磁盘旧版 + pending 新版(模拟在写 state 前中断)→ 重启得完整旧版,幽灵事件不出现
+      const diskStateA = readLocal('state.json');
+      assert.ok(diskStateA, '前置:磁盘 state.json 存在');
+      const evBeforeA = countEvents();
+      const fakeNew = structuredClone(diskStateA);
+      fakeNew.meta.rev += 1;
+      const ghostId = itemsOf(diskStateA)[0].id;
+      itemsOf(fakeNew).find((i) => i.id === ghostId).title = '中断半新标题';
+      writeLocal('commit.pending.json', {
+        rev: fakeNew.meta.rev, at: new Date().toISOString(),
+        state: fakeNew, project: { ...(readLocal('project.json') || {}), updatedAt: new Date().toISOString() },
+        events: [{ seq: 9999, at: new Date().toISOString(), roomId: null, roomName: null, actor: { kind: 'human', name: 'crash' }, action: 'ghost', text: '中断幽灵事件', ref: null }],
+      });
+      let srv = await mkServer();
+      const stA = await reqTo(srv.port, `/api/projects/${pid}/state`);
+      await waitDead(srv.proc);
+      assert.equal(stA.status, 200);
+      const keptA = itemsOf(stA.data.state).find((i) => i.id === ghostId);
+      assert.ok(keptA, '场景 a:旧版卡片仍在');
+      assert.notEqual(keptA.title, '中断半新标题', '场景 a:旧版完整保留,半新标题不得出现');
+      assert.equal(countEvents(), evBeforeA, '场景 a:丢弃 pending 不产生新事件');
+      assert.equal(fs.existsSync(path.join(projDir, 'commit.pending.json')), false, '场景 a:pending 已清');
+
+      // 场景 b:state 已落新版 + pending 残留(project 旧 + 事件未落)→ 重启补齐;重复恢复无新事件
+      const diskStateB = readLocal('state.json');
+      const evBeforeB = countEvents();
+      const newSt = structuredClone(diskStateB);
+      newSt.meta.rev += 1;
+      const recoverId = itemsOf(diskStateB)[0].id;
+      itemsOf(newSt).find((i) => i.id === recoverId).title = '恢复后完整新版';
+      writeLocal('state.json', newSt); // 模拟 state 已写完、project/事件未写的中断现场
+      writeLocal('commit.pending.json', {
+        rev: newSt.meta.rev, at: newSt.meta.updatedAt, state: newSt,
+        project: { ...(readLocal('project.json') || {}), updatedAt: newSt.meta.updatedAt },
+        events: [{ seq: 8888, at: newSt.meta.updatedAt, roomId: null, roomName: null, actor: { kind: 'human', name: 'crash' }, action: 'item.update', text: '恢复后完整新版', ref: recoverId }],
+      });
+      srv = await mkServer();
+      const stB = await reqTo(srv.port, `/api/projects/${pid}/state`);
+      const pjB = await reqTo(srv.port, `/api/projects/${pid}`);
+      await waitDead(srv.proc);
+      assert.equal(itemsOf(stB.data.state).find((i) => i.id === recoverId).title, '恢复后完整新版', '场景 b:完整新版保留');
+      assert.equal(pjB.data.project.updatedAt, newSt.meta.updatedAt, '场景 b:project 补齐为新版时间戳');
+      const evAfterB = countEvents();
+      assert.equal(evAfterB, evBeforeB + 1, '场景 b:事件重放恰好补一次');
+      srv = await mkServer(); // 重复恢复:再来一遍加载
+      await reqTo(srv.port, `/api/projects/${pid}/state`);
+      await waitDead(srv.proc);
+      assert.equal(countEvents(), evAfterB, '重复恢复无新事件');
+      assert.equal(fs.existsSync(path.join(projDir, 'commit.pending.json')), false, '重复恢复后 pending 已清');
+      console.log('   ✓ A2-04 中断恢复:完整旧版/新版二选一 + 重复恢复零新事件');
+    }
+
+    // ---- L1(2027-01-01):排版含卡旁批注占地——分组/网格/树/流程 × 0/1/3 条批注,卡片与贴纸交叠面积为零 ----
+    {
+      const estH = (t) => 46 + Math.ceil(String(t || '').length / 11) * 23;
+      const noteH = (it) => { // 与 server estimateNoteH/前端 estNoteH 同源
+        if (Number.isFinite(it.h)) return it.h;
+        if (it.kind !== 'note') return 280;
+        const w = Number(it.w) || 300;
+        const perLine = Math.max(8, Math.floor((w - 30) / 13));
+        const titleLines = it.title ? Math.ceil(String(it.title).length / Math.max(6, Math.floor((w - 30) / 14))) : 0;
+        const textLines = it.text ? String(it.text).split('\n').reduce((s, ln) => s + Math.max(1, Math.ceil(ln.length / perLine)), 0) : 0;
+        return Math.round(46 + titleLines * 21 + textLines * 21 + 26);
+      };
+      const mkL1Note = async (lpid, roomId, title) => {
+        const r = await req('POST', `/api/projects/${lpid}/agent`, { action: 'item.add', args: { roomId, kind: 'note', title, text: '排版占地测试卡片' } });
+        assert.equal(r.status, 200);
+        return r.data.result.item.id;
+      };
+      const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+      const stateOf = async (lpid) => (await req('GET', `/api/projects/${lpid}/state`)).data.state;
+      const occBoxes = (state, roomId) => {
+        const room = state.rooms.find((r) => r.id === roomId);
+        const cardBoxes = [], markBoxes = [];
+        for (const it of room.items) {
+          if (it.deleted) continue;
+          const ms = room.marks.filter((m) => m.anchor?.itemId === it.id);
+          const stackH = ms.reduce((s, m) => s + estH(m.text) + 8, 0);
+          cardBoxes.push({ id: it.id, owner: it.id, x: it.x, y: it.y, w: it.w || 240, h: noteH(it) });
+          cardBoxes.push({ id: it.id + '#occ', owner: it.id, x: it.x, y: it.y, w: (it.w || 240) + (ms.length ? 246 : 0), h: Math.max(noteH(it), stackH) });
+          let my = it.y;
+          for (const m of ms) { markBoxes.push({ id: m.id, owner: it.id, x: it.x + (it.w || 240) + 18, y: my, w: 228, h: estH(m.text) }); my += estH(m.text) + 8; }
+        }
+        return { room, cardBoxes, markBoxes };
+      };
+      const assertNoOverlap = (state, roomId, label) => {
+        const { cardBoxes, markBoxes } = occBoxes(state, roomId);
+        const occs = cardBoxes.filter((b) => b.id.endsWith('#occ'));
+        for (let i = 0; i < occs.length; i++) for (let j = i + 1; j < occs.length; j++) {
+          const a = overlapArea(occs[i], occs[j]);
+          assert.equal(a, 0, `${label}: 占位交叠 ${occs[i].id}×${occs[j].id} 面积 ${a}`);
+        }
+        for (const mb of markBoxes) for (const cb of cardBoxes) {
+          if (cb.owner === mb.owner) continue; // 批注贴着自己的卡排,天然不冲突
+          const a = overlapArea(mb, cb);
+          assert.equal(a, 0, `${label}: 批注 ${mb.id} 与卡片 ${cb.id} 交叠面积 ${a}`);
+        }
+      };
+      const mkProject = async (name, markCount) => {
+        const fresh = await req('POST', '/api/projects', { name, template: 'studio', asAgent: true, author: 'L1' });
+        assert.equal(fresh.status, 201);
+        const lpid = fresh.data.project.id;
+        const lcanvas = fresh.data.state.rooms.find((r) => r.kind === 'canvas');
+        const ids = [await mkL1Note(lpid, lcanvas.id, '卡A'), await mkL1Note(lpid, lcanvas.id, '卡B'), await mkL1Note(lpid, lcanvas.id, '卡C')];
+        for (const to of [ids[1], ids[2]]) {
+          const e = await req('POST', `/api/projects/${lpid}/agent`, { action: 'edge.add', args: { roomId: lcanvas.id, from: ids[0], to } });
+          assert.equal(e.status, 200);
+        }
+        for (let k = 0; k < markCount; k++) {
+          const m = await req('POST', `/api/projects/${lpid}/agent`, { action: 'mark.create', args: { roomId: lcanvas.id, itemId: ids[0], text: `第 ${k + 1} 条正式批注,内容长度中等` } });
+          assert.equal(m.status, 200);
+        }
+        return { lpid, lcanvas };
+      };
+      const P3 = await mkProject('__l1_marks3__', 3);
+      const P1 = await mkProject('__l1_marks1__', 1);
+      const P0 = await mkProject('__l1_marks0__', 0);
+      try {
+        for (const mode of ['sections', 'grid', 'tree', 'flow']) {
+          const r = await req('POST', `/api/projects/${P3.lpid}/agent`, { action: 'canvas.arrange', args: { roomId: P3.lcanvas.id, mode } });
+          assert.equal(r.status, 200, `${mode} 排版应成功`);
+          assertNoOverlap(await stateOf(P3.lpid), P3.lcanvas.id, `${mode}×3批注`);
+        }
+        for (const mode of ['sections', 'grid']) {
+          const r = await req('POST', `/api/projects/${P1.lpid}/agent`, { action: 'canvas.arrange', args: { roomId: P1.lcanvas.id, mode } });
+          assert.equal(r.status, 200);
+          assertNoOverlap(await stateOf(P1.lpid), P1.lcanvas.id, `${mode}×1批注`);
+        }
+        const r0 = await req('POST', `/api/projects/${P0.lpid}/agent`, { action: 'canvas.arrange', args: { roomId: P0.lcanvas.id, mode: 'tree' } });
+        assert.equal(r0.status, 200);
+        assertNoOverlap(await stateOf(P0.lpid), P0.lcanvas.id, 'tree×0批注');
+        // 批注按实际高度堆叠:同卡批注之间不得重叠(回归 114 固定步进)
+        const st3 = await stateOf(P3.lpid);
+        const { markBoxes } = occBoxes(st3, P3.lcanvas.id);
+        assert.ok(markBoxes.length >= 3, '3 条批注应渲染');
+        for (let i = 0; i < markBoxes.length; i++) for (let j = i + 1; j < markBoxes.length; j++) {
+          const a = overlapArea(markBoxes[i], markBoxes[j]);
+          assert.equal(a, 0, `同卡批注堆叠不得重叠:${markBoxes[i].id}×${markBoxes[j].id} 面积 ${a}`);
+        }
+        console.log('   ✓ L1 四模式×0/1/3 批注交叠为零 + 批注按实际高度堆叠');
+      } finally {
+        for (const p of [P3, P1, P0]) await req('DELETE', `/api/projects/${p.lpid}`);
+      }
+    }
+
+    // ---- L2(2027-01-01):整理保护——preview 零写盘、手工分区不丢、不重复建区、视角保留、版本冲突 409 ----
+    {
+      const fresh = await req('POST', '/api/projects', { name: '__l2_tmp__', template: 'studio', asAgent: true, author: 'L2' });
+      assert.equal(fresh.status, 201);
+      const lpid = fresh.data.project.id;
+      const lcanvas = fresh.data.state.rooms.find((r) => r.kind === 'canvas');
+      try {
+        const ids = [];
+        for (const t of ['便签一', '便签二']) {
+          const r = await req('POST', `/api/projects/${lpid}/agent`, { action: 'item.add', args: { roomId: lcanvas.id, kind: 'note', title: t, text: '内容' } });
+          ids.push(r.data.result.item.id);
+        }
+        const zone = await req('POST', `/api/projects/${lpid}/agent`, { action: 'zone.add', args: { roomId: lcanvas.id, name: '手工分区', itemIds: ids } });
+        assert.equal(zone.status, 200);
+        await req('POST', `/api/projects/${lpid}/agent`, { action: 'ui.set', args: { cam: { x: 123, y: 321, z: 0.71 } } });
+        const st0 = await req('GET', `/api/projects/${lpid}/state`);
+        const revBefore = st0.data.state.meta.rev;
+        // preview:零写盘、给出移动计划
+        const pv = await req('POST', `/api/projects/${lpid}/agent`, { action: 'canvas.arrange', args: { roomId: lcanvas.id, preview: true } });
+        assert.equal(pv.status, 200);
+        assert.equal(pv.data.result.preview, true);
+        assert.ok(Array.isArray(pv.data.result.moves) && pv.data.result.moves.length >= 2, 'preview 给出移动计划');
+        const stMid = await req('GET', `/api/projects/${lpid}/state`);
+        assert.equal(stMid.data.state.meta.rev, revBefore, 'preview 不得 bump rev');
+        if (CI_DATA_DIR) {
+          const raw = JSON.parse(fs.readFileSync(path.join(CI_DATA_DIR(), 'projects', lpid, 'state.json'), 'utf8'));
+          assert.equal(raw.meta.rev, revBefore, 'preview 零写盘(磁盘直读)');
+        }
+        // 应用(带 expectedRev 版本核对)
+        const apply = await req('POST', `/api/projects/${lpid}/agent`, { action: 'canvas.arrange', args: { roomId: lcanvas.id, expectedRev: revBefore } });
+        assert.equal(apply.status, 200);
+        const namesOf = (st) => st.rooms.find((r) => r.id === lcanvas.id).zones.map((z) => z.name);
+        const st1 = await req('GET', `/api/projects/${lpid}/state`);
+        assert.ok(namesOf(st1.data.state).includes('手工分区'), '整理后手工分区不得被替代');
+        assert.ok(namesOf(st1.data.state).includes('说明与便签'), '自动分区已生成');
+        assert.equal(namesOf(st1.data.state).filter((n) => n === '说明与便签').length, 1, '自动分区不重复');
+        // 连续第二次整理
+        await req('POST', `/api/projects/${lpid}/agent`, { action: 'canvas.arrange', args: { roomId: lcanvas.id } });
+        const st2 = await req('GET', `/api/projects/${lpid}/state`);
+        const names2 = namesOf(st2.data.state);
+        assert.ok(names2.includes('手工分区'), '第二次整理仍保留手工分区');
+        assert.equal(names2.filter((n) => n === '说明与便签').length, 1, '第二次整理不重复建区');
+        assert.equal(names2.length, namesOf(st1.data.state).length, '分区总数稳定');
+        // autoFit=false 保留用户视角
+        await req('POST', `/api/projects/${lpid}/agent`, { action: 'ui.set', args: { cam: { x: 123, y: 321, z: 0.71 } } });
+        await req('POST', `/api/projects/${lpid}/agent`, { action: 'canvas.arrange', args: { roomId: lcanvas.id, autoFit: false } });
+        const ui3 = (await req('GET', `/api/projects/${lpid}/state`)).data.state.ui;
+        assert.deepEqual(ui3.cam, { x: 123, y: 321, z: 0.71 }, 'autoFit=false 必须保留用户视角');
+        // 版本冲突:过期 expectedRev → 409
+        const conflict = await req('POST', `/api/projects/${lpid}/agent`, { action: 'canvas.arrange', args: { roomId: lcanvas.id, expectedRev: 1 } });
+        assert.equal(conflict.status, 409, '过期 expectedRev 应 409 要求重新预览');
+        console.log('   ✓ L2 preview 零写盘 + 手工分区保留 + 不重复建区 + 视角保护 + 冲突 409');
+      } finally {
+        await req('DELETE', `/api/projects/${lpid}`);
+      }
+    }
 
     await req('POST', `/api/projects/${pid}/action`, { action: 'item.review', args: { id: pvId, verdict: 'kept' } });
     await req('POST', `/api/projects/${pid}/action`, { action: 'mark.create', args: { roomId: workCanvas.id, itemId: pvId, text: '按钮改成圆角' } });
@@ -440,6 +826,7 @@ async function main() {
   testRenderMdUnit();
   let child = null;
   let tmpDataDir = null;
+  if (IS_CI) CI_DATA_DIR = () => tmpDataDir;
   try {
     if (IS_CI) {
       const port = await getFreePort();

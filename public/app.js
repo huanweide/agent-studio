@@ -69,14 +69,20 @@
     const textLines = it.text ? String(it.text).split('\n').reduce((s, ln) => s + Math.max(1, Math.ceil(ln.length / perLine)), 0) : 0;
     return Math.round(46 + titleLines * 21 + textLines * 21 + 26);
   };
+  // L1（2027-01-01）：批注高度估算与 server 同公式——多条长批注按实际高度堆叠，不再固定 114
+  const estMarkH = (t) => 46 + Math.ceil(String(t || '').length / 11) * 23;
+  const markStackOffset = (room, mk) => {
+    const sibs = room.marks.filter((m) => m.anchor?.itemId === mk.anchor?.itemId);
+    const k = sibs.findIndex((m) => m.id === mk.id);
+    return sibs.slice(0, Math.max(0, k)).reduce((s, m) => s + estMarkH(m.text) + 8, 0);
+  };
   const itemH = (it) => (Number.isFinite(it.h) ? it.h : it.kind === 'note' ? (it._h || estNoteH(it)) : 280);
   const boxOf = (it) => ({ x: it.x, y: it.y, w: it.w || 240, h: itemH(it) });
   function markPos(mk) {
     if (mk.anchor && mk.anchor.itemId) {
       const it = itemById(mk.anchor.itemId);
       if (!it || it.deleted) return null;
-      const siblings=activeRoom().marks.filter(m=>m.anchor?.itemId===it.id);
-      return {x:it.x+(it.w||240)+18,y:it.y+Math.max(0,siblings.findIndex(m=>m.id===mk.id))*114};
+      return {x:it.x+(it.w||240)+18,y:it.y+markStackOffset(activeRoom(),mk)};
     }
     return { x: mk.anchor?.x ?? 0, y: mk.anchor?.y ?? 0 };
   }
@@ -289,12 +295,20 @@
     els.navBanner.innerHTML = `<span class="nb-msg">${esc(msg)}</span><a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener" style="text-decoration:none">打开新窗口 ↗</a><button class="pop-x" data-nav-close="1" title="关闭">×</button>`;
     els.navBanner.classList.remove('hidden');
   }
-  function accept(payload) {
-    if (!payload || !payload.state || !payload.project) return;
+  // A3（2027-01-01）：切换、动作回复、定时刷新、实时通知统一走 acceptState——
+  // 先核对项目与本次会话，再按数据版本处理：旧 rev 不覆盖新 rev；同版本仍可应用（新提醒/界面序号）；
+  // force 用于显式重建基线（切换项目、SSE 重连、服务重启恢复旧存档）。
+  function acceptState(payload, { force = false } = {}) {
+    if (!payload || !payload.state || !payload.project) return false;
+    if (PJ && payload.project.id !== PJ.id) return false; // 甲乙项目不串状态
+    const rev = payload.state.meta?.rev || 0;
+    const curRev = S?.meta?.rev || 0;
+    if (!force && PJ && S && rev < curRev) return false; // 旧响应迟到：不得回跳
     PJ = payload.project; S = payload.state;
     if (S.ui.seq !== lastUiSeq) { lastUiSeq = S.ui.seq; applyUiFromState(); }
-    render();
+    return true;
   }
+  function accept(payload) { return acceptState(payload); }
   // v2.0 撤销/重做命令栈 + SSE 流句柄 + 视口剔除
   const undoStack = [];
   const redoStack = [];
@@ -304,6 +318,14 @@
 
   function captureUndo(action, args) {
     if (!S || !PJ) return null;
+    if (action === 'canvas.arrange') {
+      // L2：整体排版可撤销——记录所有卡片排版前坐标,undo 批量恢复
+      const room = activeRoom();
+      if (!room || room.kind !== 'canvas') return null;
+      const ops = room.items.filter((i) => !i.deleted).map((i) => ({ action: 'item.update', args: { id: i.id, x: i.x, y: i.y } }));
+      if (!ops.length) return null;
+      return { label: '整体排版', undo: { ops }, redo: { action, args: { ...args } } };
+    }
     if (action === 'item.update' && args.id) {
       const it = itemById(args.id);
       if (!it) return null;
@@ -335,8 +357,9 @@
   async function runUndo() {
     const entry = undoStack[undoStack.length - 1];
     if (!entry || !PJ) { toast('没有可撤销的操作'); return; }
-    const res = await act(entry.undo.action, entry.undo.args, { fromUndo: true });
-    if (!res) return;
+    // L2:支持批量 ops(整体排版撤销)
+    const steps = entry.undo.ops || [entry.undo];
+    for (const stp of steps) { const res = await act(stp.action, stp.args, { fromUndo: true }); if (!res) return; }
     undoStack.pop();
     redoStack.push(entry);
     toast('↺ 已撤销：' + entry.label, 1800);
@@ -344,11 +367,35 @@
   async function runRedo() {
     const entry = redoStack[redoStack.length - 1];
     if (!entry || !PJ) { toast('没有可重做的操作'); return; }
-    const res = await act(entry.redo.action, entry.redo.args, { fromUndo: true });
-    if (!res) return;
+    const steps = entry.redo.ops || [entry.redo];
+    for (const stp of steps) { const res = await act(stp.action, stp.args, { fromUndo: true }); if (!res) return; }
     redoStack.pop();
     undoStack.push(entry);
     toast('↻ 已重做：' + entry.label, 1800);
+  }
+  // L2(2027-01-01):整理先预览——显示移动计划/分区/视角影响,应用才落盘;409 提示重新预览
+  async function previewArrange() {
+    const r = activeRoom();
+    if (!r || r.kind !== 'canvas') return toast('请先打开一个画布工作区');
+    let p;
+    try {
+      const j = await api(`/api/projects/${PJ.id}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'canvas.arrange', args: { roomId: r.id, preview: true } }) });
+      if (!j?.ok) return;
+      p = j.result;
+    } catch (e) { return toast('预览失败：' + e.message); }
+    openModal(`<h2>整理预览（${p.mode} 模式）</h2>
+      <p class="lead">将移动 <b>${p.moves.length}</b> 张卡片 · ${p.zones?.length ? `生成/更新 ${p.zones.length} 个自动分区（手工分区保留）` : '不生成分区'} · ${p.cam ? '视角将自动适应全板' : '保留当前视角'}</p>
+      <p class="lead" style="color:var(--muted)">应用后可 Ctrl+Z 撤销。若他人改动画布会要求重新预览。</p>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button id="arr-apply" class="lp-item zonei" style="flex:1;justify-content:center">应用整理</button>
+        <button id="arr-cancel" class="lp-item zonei" style="flex:1;justify-content:center">取消</button>
+      </div>`);
+    document.getElementById('arr-cancel').onclick = closeModal;
+    document.getElementById('arr-apply').onclick = async () => {
+      closeModal();
+      const res = await act('canvas.arrange', { roomId: r.id, expectedRev: S.meta.rev });
+      if (res) toast('✓ 已按预览整理');
+    };
   }
 
   async function act(action, args = {}, opts = {}) {
@@ -359,7 +406,9 @@
       const j = await api(`/api/projects/${target}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, args }) });
       if(PJ?.id!==target)return null;
       if (rec) { undoStack.push(rec); if (undoStack.length > 50) undoStack.shift(); redoStack.length = 0; }
-      accept(j); return j;
+      // A3：动作回包按版本接收——迟到旧回包不回跳界面（result 语义仍返回给调用方）
+      if (acceptState(j)) render();
+      return j;
     } catch (e) {
       const tip = e.hint || e.explain || '';
       toast('操作失败：' + e.message + (tip ? '｜' + tip : ''), 4600);
@@ -416,6 +465,11 @@
   // ---------------------------------------------------------------- 弹窗
   function openModal(html) { modalOpen = true; els.modalBody.innerHTML = html; els.modal.classList.remove('hidden'); els.modalBody.scrollTop = 0; }
   function closeModal() { modalOpen = false; els.modal.classList.add('hidden'); }
+  // F1（2027-01-01）：弹窗可见性统一判定——元素不存在（已移除的旧面板）一律视为关闭，缺失不得再劫持快捷键
+  function panelHidden(id) {
+    const el = document.getElementById(id);
+    return !el || el.classList.contains('hidden');
+  }
   function captureInput() {
     const a = document.activeElement;
     if (a && a.id === 'doc-input') return { id: 'doc-input', ss: a.selectionStart, se: a.selectionEnd };
@@ -655,7 +709,7 @@
       return `<div class="lp-sec"><div class="lp-h">视角</div>`
         + `<button class="lp-item zonei" data-act="view.fit" title="缩放适应整张画布">整板</button>`
         + r.zones.map((z) => `<button class="lp-item zonei" data-act="view.focusZone" data-args='${JSON.stringify({ zoneId: z.id })}' title="飞到该分区">${esc(z.name)}</button>`).join('')
-        + `<button class="lp-item zonei" data-act="canvas.arrange" title="按连线关系自动排整齐">整理布局</button></div>`
+        + `<button class="lp-item zonei" id="btn-arrange" title="先预览移动计划再应用;手工分区与视角可保护">整理布局</button></div>`
         + `<details class="sb-fold-marks"><summary>顺手留的批注 <span>${open.length}</span></summary>`
         + (open.length ? open.map((m) => {
           const it = m.anchor && m.anchor.itemId ? itemById(m.anchor.itemId) : null;
@@ -722,6 +776,15 @@
     const xs = [], ys = [], xe = [], ye = [];
     const tmBox = computeTreeMeta(r);
     for (const it of r.items) { if (it.deleted || tmBox.hidden.has(it.id)) continue; xs.push(it.x); ys.push(it.y); xe.push(it.x + (it.w || 240)); ye.push(it.y + itemH(it)); }
+    // L1：全览含挂在卡上的可见批注（右侧 246，按实际高度堆叠）
+    const byItem = new Map();
+    for (const m of r.marks) { if (!m.anchor?.itemId) continue; if (!byItem.has(m.anchor.itemId)) byItem.set(m.anchor.itemId, []); byItem.get(m.anchor.itemId).push(m); }
+    for (const [itemId, ms] of byItem) {
+      const it = r.items.find((i) => i.id === itemId);
+      if (!it || it.deleted || tmBox.hidden.has(it.id)) continue;
+      let my = it.y;
+      for (const m of ms) { const mh = estMarkH(m.text); const mx = it.x + (it.w || 240) + 18; xs.push(mx); ys.push(my); xe.push(mx + 228); ye.push(my + mh); my += mh + 8; }
+    }
     for (const m of r.marks) { if (m.anchor && m.anchor.itemId) continue; xs.push(m.anchor.x); ys.push(m.anchor.y); xe.push(m.anchor.x + 210); ye.push(m.anchor.y + 90); }
     if (!xs.length) return { x: 0, y: 0, w: 1200, h: 700 };
     const x = Math.min(...xs), y = Math.min(...ys);
@@ -1947,7 +2010,6 @@
   function paintDrafts(){
     els.world.querySelectorAll('.draft-dot,.draft-sticker').forEach(n=>n.remove());
     if(!PJ||activeRoom()?.kind!=='canvas')return;
-    const stacks=new Map();
     readDraft().notes.forEach((n,i)=>{
       if(n.roomId!==activeRoom().id)return;
       const item=n.itemId&&itemById(n.itemId);
@@ -1957,11 +2019,12 @@
       el.style.top=(b?b.y+b.h*(n.region?.y??0):n.y)+'px';
       els.world.append(el);
       if(b){
-        const count=stacks.get(item.id)??activeRoom().marks.filter(m=>m.anchor?.itemId===item.id).length;
+        // L1：草稿贴纸排在已有批注的实际高度之后，不再固定 114 步进
+        const topOffset = activeRoom().marks.filter(m=>m.anchor?.itemId===item.id).reduce((s,m)=>s+estMarkH(m.text)+8,0);
         const sticker=document.createElement('div');sticker.className='draft-sticker';
         sticker.textContent=(i+1)+' · '+n.text;
-        sticker.style.left=(b.x+b.w+18)+'px';sticker.style.top=(b.y+114*count)+'px';
-        stacks.set(item.id,count+1);els.world.append(sticker);
+        sticker.style.left=(b.x+b.w+18)+'px';sticker.style.top=(b.y+topOffset)+'px';
+        els.world.append(sticker);
       }
     });
   }
@@ -2363,7 +2426,7 @@
       }else if(round.status==='proposed'&&!await act('review.approve',{id:round.id}))return;
       if(PJ?.id!==project)return;
       const result=await call({id:round.id,write});
-      if(PJ?.id===project)accept(result);
+      if(PJ?.id===project&&acceptState(result))render();
     }catch(e){
       if(e.message.includes('配对'))sessionStorage.removeItem('desktop-key');
       if(PJ?.id===project)cp('info').textContent=e.message;
@@ -2465,7 +2528,7 @@
             sessionStorage.setItem('desktop-key',key);
             launch.textContent='等待 Codex 回执…';
             const result=await call({id:r.id,write});
-            if(PJ.id===project){accept(result);if(reviewPanel.open)showReviews()}
+            if(PJ.id===project&&acceptState(result)){render();if(reviewPanel.open)showReviews()}
           }catch(e){sessionStorage.removeItem('desktop-key');add('p',e.message)}
           finally{launch.disabled=false;launch.textContent=write?'交给 Codex 执行':'让 Codex 先说明'}
         });
@@ -3112,7 +3175,8 @@
       if(ticket!==switchSeq)return;
       drag=pan=marq=null;els.stage.classList.remove('grabbing');els.marquee.classList.add('hidden');
       if(reviewPanel.open)reviewPanel.close();
-      PJ = j.project; S = j.state; lastUiSeq = S.ui.seq;
+      acceptState(j, { force: true }); // A3：切换项目=新会话基线（switchSeq 已丢过期响应）
+      lastUiSeq = S.ui.seq;
       sel = new Set(); selEdge = null; connectFrom = null; interactiveItemId = null; popId = null; popAt = null; agentPopId = null; lbItem = null; deskDraft = '';
       undoStack.length = 0; redoStack.length = 0;
       els.items.innerHTML = ''; els.edges.innerHTML = ''; els.zones.innerHTML = '';
@@ -3938,9 +4002,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     // 键盘
     window.addEventListener('keydown', (e) => {
       const t = e.target; const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-      const repOpen = !document.getElementById('report-panel')?.classList.contains('hidden');
-      const libOpen = !document.getElementById('library-panel')?.classList.contains('hidden');
-      const cmdkOpen = !document.getElementById('cmdk-panel')?.classList.contains('hidden');
+      // F1（2027-01-01）：统一弹窗判断——元素缺失视为关闭，不再用「取反 hidden」误判已移除面板
+      const repOpen = !panelHidden('report-panel');
+      const libOpen = !panelHidden('library-panel');
+      const cmdkOpen = !panelHidden('cmdk-panel');
       if (cmdkOpen) return;
       if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Enter'&&!e.shiftKey&&(t.id==='cmp-ta'||(!typing&&!repOpen&&!libOpen&&(e.ctrlKey||e.metaKey)&&PJ))){
@@ -4009,6 +4074,15 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         }
       }
       if (e.key === 'Escape') {
+        // L3:窄屏抽屉（侧栏浮层）优先 Esc 关闭，焦点回触发按钮
+        const backdropShown = els.sbBackdrop && getComputedStyle(els.sbBackdrop).display !== 'none';
+        if (backdropShown || (window.innerWidth <= 720 && panelOpen)) {
+          panelOpen = false; document.body.classList.add('panel-closed');
+          try { localStorage.setItem('studio.panel.v2', '0'); } catch {}
+          sendVp();
+          document.getElementById('btn-open-panel')?.focus?.();
+          return;
+        }
         if (trashMode) { toggleTrashMode(false); return; }
         if (interactiveItemId) setInteractive(null);
         else if (comp) hideComposer();
@@ -4115,8 +4189,11 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
   }
 
   // ---------------------------------------------------------------- 轮询 / 启动
+  let pollBusy = false, pollDirty = false, pollRebase = false; // A3：在途合并补读 + 重连重建基线
   async function poll(force = false) {
     if (!PJ || !S || (!force && (drag || marq || pan))) return;
+    if (pollBusy) { pollDirty = true; return; }
+    pollBusy = true;
     try {
       const [j, lv] = await Promise.all([api(`/api/projects/${PJ.id}/state`), api('/api/live')]);
       if(!PJ||j.project.id!==PJ.id||pendingViews.has(PJ.id)||viewWrites.has(PJ.id))return;
@@ -4138,13 +4215,14 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
           else if (lv.liveNav.message) toast(lv.liveNav.message, 3000);
         }
       }
-      if (j.state.meta.rev !== S.meta.rev || j.state.ui.seq !== lastUiSeq || j.project.updatedAt !== PJ.updatedAt) {
-        const seqChanged = j.state.ui.seq !== lastUiSeq || j.state.ui.activeRoom !== S.ui.activeRoom;
-        PJ = j.project; S = j.state;
-        if (seqChanged) { lastUiSeq = S.ui.seq; applyUiFromState(); }
-        render();
-      }
+      // A3：统一按版本接收；force 用于 SSE 重连/服务重启后的基线重建
+      if (acceptState(j, { force: pollRebase })) render();
+      pollRebase = false;
     } catch { /* 服务重启空窗 */ }
+    finally {
+      pollBusy = false;
+      if (pollDirty) { pollDirty = false; setTimeout(() => { if (!document.hidden) poll(false); }, 40); } // 读取中来的通知合并为一次补读
+    }
   }
   function connectSse(pid) {
     if (!window.EventSource || !pid) return;
@@ -4162,6 +4240,11 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
           setTimeout(() => location.reload(), 250);
         }
       } catch { /* ignore */ }
+    });
+    es.addEventListener('open', () => {
+      // A3：SSE 重连（服务重启/网络恢复）后显式重建基线——服务端可能回退到旧存档 rev
+      pollRebase = true;
+      if (!document.hidden) poll(false);
     });
     es.addEventListener('state', (ev) => {
       try {
@@ -4198,6 +4281,12 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     undo: runUndo,
     redo: runRedo,
   };
+  // A3（2027-01-01）诊断钩子：只读暴露接收状态与版本，供验收测试驱动统一接收入口
+  window.StudioDebug = {
+    revs: () => ({ pid: PJ?.id || null, rev: S?.meta?.rev || 0, uiSeq: lastUiSeq }),
+    acceptState: (payload, opts) => acceptState(payload, opts),
+    snapshot: () => (PJ && S ? { project: structuredClone(PJ), state: structuredClone(S) } : null),
+  };
   window.StudioLibraryHooks = {
     insertNote: async (term) => {
       const r = activeRoom();
@@ -4215,6 +4304,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     if (!panelOpen) document.body.classList.add('panel-closed');
     bind();
     document.getElementById('btn-library')?.addEventListener('click', () => window.StudioLibrary?.open());
+    document.getElementById('btn-arrange')?.addEventListener('click', () => previewArrange());
     document.getElementById('btn-open-library')?.addEventListener('click', () => window.StudioLibrary?.open());
     document.getElementById('btn-reports')?.addEventListener('click', () => {
       if (PJ) window.StudioReports?.open(PJ.id);
@@ -4236,9 +4326,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     document.addEventListener('keydown', (e) => {
       const tag = (document.activeElement?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.isContentEditable) return;
-      const anyModal = !document.getElementById('report-panel')?.classList.contains('hidden')
-        || !document.getElementById('library-panel')?.classList.contains('hidden')
-        || !document.getElementById('cmdk-panel')?.classList.contains('hidden')
+      // F1（2027-01-01）：统一 panelHidden 判定，已移除的面板不再把撤销/重做拦死
+      const anyModal = !panelHidden('report-panel')
+        || !panelHidden('library-panel')
+        || !panelHidden('cmdk-panel')
         || modalOpen || mmOpen || atlasOpen || outputsOpen;
       if (anyModal) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
