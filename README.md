@@ -7,7 +7,7 @@
 **让人和 AI Agent 共用一块本地优先的无限画布：100 项交接蓝图 + 声明式活报告 + 自增长提示词图书馆 + 17 工具极速 MCP（全中文描述）+ 三层渐进式披露 Skill，零 npm 依赖。**
 
 [![CI](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v2.1.0-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
+[![Release](https://img.shields.io/badge/Release-v2.1.1-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
 [![Node](https://img.shields.io/badge/Node-18%2B-059669?style=flat-square)](#-30-秒启动)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-4F46E5?style=flat-square)](#-诚实能力边界)
 [![MCP](https://img.shields.io/badge/MCP-17_Tools-2563EB?style=flat-square)](#-接入任意-mcp-agent)
@@ -29,7 +29,7 @@
 
 ## 为什么开发者愿意点 Star
 
-| 每天都能遇到的痛点 | agent工作室 v2.1.0 的解法 |
+| 每天都能遇到的痛点 | agent工作室 v2.1.1 的解法 |
 |---|---|
 | **200 行聊天记录瀑布流**，方案对比极其费眼 | 把多个方案并排摊开在无限画布上，一键 **采纳 / 退回** + 锚点批注，自动汇总回 `studio_feedback` |
 | **多 Agent 交接总是漏存档/吃书/忘贴证据** | 内置 **100 种项目交接蓝图库**（游戏 25 · 小说 25 · 工程 25 · 协作 25），一键筛选勾选并生成可拍板活报告 |
@@ -37,6 +37,7 @@
 | **900ms 轮询 + 批事务半途失败留幽灵数据** | **SSE 实时推送** + **真原子批事务 `studio_batch`**（事件/资产/`ui.set` 延迟落盘、出错 100% 回滚、未定义 `$ref` 400）+ **按需投影**（省 **`99.1%`** 上下文） |
 | **并发写丢数据、暗色对比度看不清、窄屏挤爆** | 跨进程 `withFileLock` + Windows `EPERM` 重试、SVG/demo `sandbox` + 跨站写 `403`、WCAG AA 暗色对比度（`6.29:1`）、`420px` 溢出菜单 |
 | **向 AI 提需求记不住专业词** | 内置**自增长提示词概念图书馆**：玻璃态、悬浮态、渐进式披露等高频概念，**离线可玩小效果 + 编辑/删除 + 一键插画布** |
+| **文档写错对象、保存失败却污染下次、旧响应覆盖新画面** | **v2.1.1 保护写入**：过期文档编号 `404` 拒写、单步事务失败全回滚 + 中断恢复重放、统一接收层旧响应不回跳（详见 [Release v2.1.1](https://github.com/huanweide/agent-studio/releases/tag/v2.1.1)） |
 
 ---
 

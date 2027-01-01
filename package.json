@@ -1,6 +1,6 @@
 {
   "name": "agent-studio",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "agent-studio (agent工作室) — Infinite canvas, live sandboxes, checklist flow & study zone shared by humans and AI agents via MCP",
   "private": false,
   "license": "MIT",

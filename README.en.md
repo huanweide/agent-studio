@@ -7,7 +7,7 @@
 **Local-first infinite canvas, 100-item agent handoff blueprints, declarative Living Reports, and 17-tool MCP workspace for humans & AI agents — zero npm dependencies.**
 
 [![CI](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/huanweide/agent-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v2.1.0-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
+[![Release](https://img.shields.io/badge/Release-v2.1.1-111827?style=flat-square)](https://github.com/huanweide/agent-studio/releases)
 [![Node](https://img.shields.io/badge/Node-18%2B-059669?style=flat-square)](#-30-second-quickstart)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0-4F46E5?style=flat-square)](#-honest-boundaries)
 [![MCP](https://img.shields.io/badge/MCP-17_Tools-2563EB?style=flat-square)](#-connect-any-mcp-agent)
