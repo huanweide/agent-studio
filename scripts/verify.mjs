@@ -185,6 +185,42 @@ async function testProtocolAndSecurity() {
       action: 'doc.setStatus', args: { roomId: workDesk.id, docId, status: 'locked' },
     });
     assert.equal(lockHuman.status, 200);
+    // 使用独立项目验证两个身份入口，避免影响原有反馈数量断言。
+    const fixture = await req('POST', '/api/projects', { name: '接口复用回归', template: 'canvas' });
+    assert.equal(fixture.status, 201);
+    const testPath = `/api/projects/${fixture.data.project.id}`;
+    try {
+      const post = (channel, action, args) => req('POST', testPath+'/'+channel, { action, args, author:'GuideTest' });
+      const canvas = fixture.data.state.rooms.find(r => r.kind === 'canvas');
+      const pin = { roomId:canvas.id, text:'接口复核', x:10, y:12 };
+      const review = { id:'guide-review', intent:'discuss', notes:[pin] };
+      const marks = async () => (await req('GET', testPath+'/state')).data.state.rooms.find(r => r.id === canvas.id).marks;
+      assert.equal((await post('agent','review.submit',review)).status,403);
+      assert.equal((await marks()).length,0);
+      assert.equal((await post('action','review.submit',review)).status,200);
+      assert.equal((await post('action','review.submit',review)).status,200);
+      assert.equal((await post('action','review.submit',{...review,notes:[{...pin,text:'同一轮改内容'}]})).status,409);
+      assert.deepEqual((await marks()).map(m=>m.reviewId),[review.id]);
+      assert.equal((await post('agent','mark.create',{...pin,text:'  '})).status,400);
+      assert.equal((await post('agent','mark.create',{...pin,itemId:'gone-card'})).status,404);
+      const mark = await post('agent','mark.create',pin);
+      assert.equal(mark.status,200);
+      assert.equal((await marks()).length,2);
+      const ref = { markId:mark.data.result.mark.id };
+      for (const channel of ['action','agent']) {
+        for (const [action,status] of [['mark.resolve','old'],['mark.reopen','open']]) {
+          assert.equal((await post(channel,action,ref)).status,200);
+          assert.equal((await marks()).find(m=>m.id===ref.markId).status,status);
+        }
+      }
+    } finally {
+      await req('DELETE', testPath);
+    }
+    const lockedHuman = await req('POST', `/api/projects/${pid}/action`, {
+      action:'doc.append', args:{roomId:workDesk.id,docId,text:'锁定中不可写'},
+    });
+    assert.equal(lockedHuman.status,423);
+    console.log('   ✓ 评审拒绝代交、重复提交不增批注、同轮冲突 409、双入口关单重开、锁定拒写');
     const append423 = await req('POST', `/api/projects/${pid}/agent`, {
       action: 'doc.append', args: { roomId: workDesk.id, docId, text: '禁止写入' },
     });

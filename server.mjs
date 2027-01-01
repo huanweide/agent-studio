@@ -36,7 +36,7 @@ import { beginTx, rollbackTx, commitTx, recoverPending } from './lib/tx.mjs';
 const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 function computeUiHash() {
   const h = crypto.createHash('sha256');
   for (const f of UI_ASSETS) {

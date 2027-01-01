@@ -34,3 +34,20 @@
 | 暗色活报告激活态对比度 ≥4.5:1、`--faint` 合规、100 项蓝图与 Esc | `scripts/lint.mjs` + `scripts/studio-ui-test.mjs` |
 
 改完必跑：`npm run check` 与 `npm run test:studio-ui`。
+
+## 原导图与前端指引的自动维护
+
+- 开工先用 `npm run guides:find -- 批注` 按意图查接口，不传关键词查看常见复用与阻拦条件。再读 `node agent.mjs enter agent-fw0n` 与仓库内 [六域导图](skills/agent-studio/references/backend-domains.md)。第 06 域管前端。新增根入口或 lib 模块要在原表第二列明确归属，资源和工具以 `lib/manifest.mjs` 为准。发布包内也保留此入口。
+- `npm run guides:refresh` 只更新原表下的自动区。提交前按暂存区刷新并暂存该区。若该文件还有未暂存修改且需刷新，先停下核对，避免混入手改。手写的业务理由、权限和测试说明由维护者复核。
+- `npm run check` 和远端 CI 运行零额外依赖的一致性检查、失败用例与原测试。`npm run guides:audit` 在本机加跑 Graphify 调用与 Archify 架构诊断，检查当前工作目录；推送前则检查实际待发版本，去重相同目标并跳过删除。只在临时目录做静态分析，不执行待推送源码，不另出图。
+- 版本不一致、未登记、调用缺失、解析失败、循环依赖或错误级诊断会暂停推送。先查源码，再更新过期规则或修复问题，运行刷新与复核后再提交。复杂度和集中度只提示。界面改动仍须执行 `npm run test:studio-ui`。
+- 本机需 Graphify 0.9.139（uv 的 graphifyy 环境，或指定 `STUDIO_GRAPHIFY_PYTHON`）和 Archify 3.5.0（`~/.local/share/studio-tools/archify/bin/archify.mjs` 或指定 `STUDIO_ARCHIFY_CLI`）。本仓库使用 Git 2.54 的本地 hook 配置，保留全局 commit-msg。其他克隆需先检查脚本和工具，再在对应仓库配置。只在本机生效，推送前不改提交、不自动推送。
+
+```sh
+git config --local hook.studio-guide-commit.command "node scripts/maintain-guides.mjs pre-commit"
+git config --local hook.studio-guide-commit.event pre-commit
+git config --local hook.studio-guide-push.command "node scripts/maintain-guides.mjs pre-push"
+git config --local hook.studio-guide-push.event pre-push
+```
+
+停用本仓库的自动入口可分别执行 `git config --local --remove-section hook.studio-guide-commit` 与 `git config --local --remove-section hook.studio-guide-push`，手动命令和 CI 检查保留。
