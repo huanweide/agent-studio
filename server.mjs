@@ -5,7 +5,9 @@ import { runBatch } from './lib/batch.mjs';
 import { projectState } from './lib/projection.mjs';
 import { publishReport, patchReport, decideReport, annotateReport, diffReport, listReports, getReport, summarizeReportFeedback } from './lib/reports.mjs';
 import { queryLibrary, getTerm, upsertTerms, updateTerm, deleteTerm } from './lib/library.mjs';
-import { UI_ASSETS, UI_STATIC_FILES } from './lib/manifest.mjs';
+import { UI_STATIC_FILES } from './lib/manifest.mjs';
+import {frontend,backendHash} from './lib/runtime.mjs';
+import {indexHash} from './lib/project-index.mjs';
 import {arrange,verifyDockArrangement} from './lib/dock.mjs';
 import {askGemini} from './lib/gemini.mjs';
 import {assistant} from './lib/assistant.mjs';
@@ -24,7 +26,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
   ROOT, DATA_DIR, PROJECTS_DIR, TRASH_DIR, ensureDirs, nowIso, readJson, writeJson,
-  shortId, slugId, PROJECT_ID_RE, projectDir, loadStudio, saveStudio,
+  shortId, slugId, PROJECT_ID_RE, projectDir, loadStudio, updateProjects,
 } from './lib/store.mjs';
 import {
   ROOM_KINDS, PROJECT_TEMPLATES, templateMeta, buildProjectState, newRoom,
@@ -37,15 +39,10 @@ const PORT = Number(process.env.PORT || 8780);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const VERSION = '2.1.1';
-function computeUiHash() {
-  const h = crypto.createHash('sha256');
-  for (const f of UI_ASSETS) {
-    try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* ignore */ }
-  }
-  return h.digest('hex').slice(0, 10);
-}
-const gestureCode=fs.readFileSync(path.join(PUBLIC_DIR,'preview-gestures.js'),'utf8');
-const UI_HASH = computeUiHash();
+const frontendFiles=frontend(ROOT);
+const gestureCode=frontendFiles.asset('preview-gestures.js').toString('utf8');
+const UI_HASH=frontendFiles.uiHash;
+const BACKEND_HASH=backendHash(ROOT);
 const HANDOFF_LAYOUT = "交接画板优先用思维导图。每张只讲一件事，标题和正文合计最多 60 个可见字，超限拆图。每图 3–5 个分支，避免编号长列。正文至少 18px，标题至少 24px，适应画板后核对可读性。证据、代码和完整步骤放详情。";
 
 ensureDirs();
@@ -134,7 +131,8 @@ function buildMetricsSnapshot() {
     errorLogPath: 'studio-data/metrics-errors.jsonl',
   };
 }
-const baseUrl = () => `http://${HOST}:${PORT}`;
+const activePort=()=>server.address()?.port ?? PORT;
+const baseUrl = () => `http://${HOST}:${activePort()}`;
 function makeLocation(pid, roomId, itemId, it) {
   const loc = {
     projectUrl: `${baseUrl()}/#p=${pid}`,
@@ -2289,8 +2287,6 @@ function createProject({ name, template, description } = {}, actor = { kind: 'hu
   let pid = slugId(nm);
   while (fs.existsSync(projectDir(pid))) pid = slugId(nm);
   const dir = projectDir(pid);
-  fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'exports'), { recursive: true });
   const state = buildProjectState(tpl.id, nm);
   const iso = nowIso();
   const project = {
@@ -2298,13 +2294,21 @@ function createProject({ name, template, description } = {}, actor = { kind: 'hu
     color: tpl.color, createdAt: iso, updatedAt: iso, demo: false,
   };
   const f = pFiles(pid);
-  writeJson(f.projectFile, project);
-  writeJson(f.stateFile, state);
-  fs.writeFileSync(f.eventsFile, '');
-  studio.projects.unshift(pid); saveStudio(studio);
   const ctx = { id: pid, dir, project, state, events: [], evSeq: 0 };
+  updateProjects(studio,ids=>{
+    fs.mkdirSync(dir);
+    const undo=()=>fs.renameSync(dir,path.join(TRASH_DIR,pid+'-unfinished-'+Date.now()));
+    try {
+      fs.mkdirSync(f.assetsDir);
+      fs.mkdirSync(path.join(dir,'exports'));
+      writeJson(f.projectFile,project);
+      writeJson(f.stateFile,state);
+      pushEvent(ctx, actor, 'project.create', `新建项目「${project.name}」（模板：${tpl.name}）`, pid, state.rooms[0]);
+    } catch(error) { undo(); throw error; }
+    ids.unshift(pid);
+    return undo;
+  });
   cache.set(pid, ctx);
-  pushEvent(ctx, actor, 'project.create', `新建项目「${project.name}」（模板：${tpl.name}）`, pid, state.rooms[0]);
   return ctx;
 }
 
@@ -2318,12 +2322,15 @@ function projectSummary(ctx) {
 
 function deleteProject(pid) {
   const ctx = loadProject(pid);
-  cache.delete(pid);
   const target = path.join(TRASH_DIR, `${pid}-${Date.now()}`);
-  fs.mkdirSync(TRASH_DIR, { recursive: true });
-  fs.renameSync(ctx.dir, target);
-  studio.projects = studio.projects.filter((x) => x !== pid);
-  saveStudio(studio);
+  updateProjects(studio,ids=>{
+    const index=ids.indexOf(pid);
+    if(index<0)fail(404,'项目不在当前索引中');
+    fs.renameSync(ctx.dir,target);
+    ids.splice(index,1);
+    return ()=>fs.renameSync(target,ctx.dir);
+  });
+  cache.delete(pid);
   return { removed: pid, trash: target };
 }
 
@@ -3101,22 +3108,16 @@ function renderStandaloneReportHtml(ctx, report) {
 </body></html>`;
 }
 
-function sendIndexHtml(res) {
-  fs.readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8', (err, html) => {
-    if (err) return sendJson(res, 404, { error: 'index.html 不存在' });
-    let bust = html.replace('<body ', sidebarMode ? '<body data-review-links="1" data-mcp="1" ' : '<body data-review-links="1" ');
-    for (const f of UI_STATIC_FILES) {
-      bust = bust
-        .replace(`href="/${f}"`, `href="/${f}?v=${UI_HASH}"`)
-        .replace(`src="/${f}"`, `src="/${f}?v=${UI_HASH}"`);
-    }
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'Pragma': 'no-cache',
-    });
-    res.end(bust);
+function sendStaticAsset(res, name, req) {
+  const body=name==='index.html'?Buffer.from(frontendFiles.index(sidebarMode)):frontendFiles.asset(name);
+  res.writeHead(200,{
+    'Content-Type':MIME[path.extname(name)] || 'application/octet-stream',
+    'Content-Length':body.length,
+    'Cache-Control':'no-store, no-cache, must-revalidate',
+    'Pragma':'no-cache',
+    'X-Content-Type-Options':'nosniff',
   });
+  res.end(req.method==='HEAD'?undefined:body);
 }
 function readBody(req, limit = 16 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -3151,7 +3152,7 @@ const server = http.createServer(async (req, res) => {
   });
   try {
     if(sidebarMode&&p==='/api/assistant'&&req.method==='POST'){
-      const host='127.0.0.1:'+PORT;
+      const host='127.0.0.1:'+activePort();
       if(req.headers.host!==host||req.headers.origin!=='http://'+host||req.headers['x-studio-request']!=='assistant'||req.headers['sec-fetch-site']!=='same-origin')
         return sendJson(res,403,{error:'请从本机工作室发送'});
       try{
@@ -3166,14 +3167,14 @@ const server = http.createServer(async (req, res) => {
           let room;
           try{room=verifyDockArrangement(ctx.state,{roomId:body.room,expectedRev:body.rev,expectedCount:body.count})}
           catch(e){return sendJson(res,409,{error:e.message})}
-          return sendJson(res,200,await arrange(ctx.id,room.id,body.layout,PORT,body.rev,body.count));
+          return sendJson(res,200,await arrange(ctx.id,room.id,body.layout,activePort(),body.rev,body.count));
         }
         return sendJson(res,200,await assistantRequest(body))
       }
       catch(e){return sendJson(res,400,{error:e.code?'本地读写失败，请检查工作目录':e.message})}
     }
     if(p==='/api/desktop'&&req.method==='POST'){
-      if(!['127.0.0.1:'+PORT,'localhost:'+PORT].includes(req.headers.host)||req.headers.origin!=='http://'+req.headers.host||!desktop.authorized(req.headers['x-studio-key']))
+      if(!['127.0.0.1:'+activePort(),'localhost:'+activePort()].includes(req.headers.host)||req.headers.origin!=='http://'+req.headers.host||!desktop.authorized(req.headers['x-studio-key']))
         return sendJson(res,403,{error:'请使用桌面启动脚本并输入本次配对码'});
       const b=await readBody(req,4096);
       if(!PROJECT_ID_RE.test(String(b.project)))return sendJson(res,400,{error:'项目无效'});
@@ -3187,9 +3188,9 @@ const server = http.createServer(async (req, res) => {
     // ---- 静态 ----
     if ((req.method === 'GET' || req.method === 'HEAD') && (p === '/' || p === '/index.html')) {
       if (req.method === 'HEAD') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(); }
-      return sendIndexHtml(res);
+      return sendStaticAsset(res,'index.html',req);
     }
-    if ((req.method === 'GET' || req.method === 'HEAD') && UI_STATIC_FILES.includes(p.slice(1))) return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)), req);
+    if ((req.method === 'GET' || req.method === 'HEAD') && UI_STATIC_FILES.includes(p.slice(1))) return sendStaticAsset(res,p.slice(1),req);
     if ((req.method === 'GET' || req.method === 'HEAD') && /^\/(avatars|brand)\/[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp|svg)$/i.test(p)) {
       return sendFile(res, path.join(PUBLIC_DIR, p.slice(1)), req);
     }
@@ -3298,7 +3299,7 @@ const server = http.createServer(async (req, res) => {
     }
     // ---- API ----
     if (p === '/api/health' && req.method === 'GET') {
-      return sendJson(res, 200, { ok: true, sidebar:sidebarMode, name: studio.name, version: VERSION, uiHash: UI_HASH, port: PORT, projects: studio.projects.length, dataDir: DATA_DIR });
+      return sendJson(res, 200, { ok: true, sidebar:sidebarMode, name: studio.name, version: VERSION, uiHash: UI_HASH, backendHash: BACKEND_HASH, port: activePort(), projects: studio.projects.length, indexHash: indexHash(studio.projects), dataDir: DATA_DIR });
     }
     if (p === '/api/metrics' && req.method === 'GET') {
       return sendJson(res, 200, buildMetricsSnapshot());
@@ -3338,7 +3339,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { studio: { name: studio.name, owner: studio.owner, version: VERSION, uiHash: UI_HASH }, projects: listProjects(), liveNav });
     }
     if (p === '/api/live' && req.method === 'GET') {
-      return sendJson(res, 200, { liveNav, uiHash: UI_HASH });
+      return sendJson(res, 200, { liveNav, uiHash: UI_HASH, backendHash: BACKEND_HASH });
     }
     if (p === '/api/open' && req.method === 'POST') {
       const b = await readBody(req);

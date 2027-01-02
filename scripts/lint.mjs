@@ -277,21 +277,19 @@ try {
   fail('离线公式渲染单测', e.message);
 }
 
-// 7b. 真实无头浏览器渲染检查（本地默认必跑；CI 容器无常驻 8780 时跳过）
+// 线上只读核对；默认渲染样例由临时实例提供，禁止在日常工作区注入视角动作。
+import {checkMain} from './check-live.mjs';
+import {browserProjects,withTestInstance} from './test-instance.mjs';
 if (!process.argv.includes('--no-render') && process.env.CI !== 'true') {
-  const urlArgIdx = process.argv.indexOf('--url');
-  const targetUrl = (urlArgIdx >= 0 && process.argv[urlArgIdx + 1])
-    ? process.argv[urlArgIdx + 1]
-    : (process.env.LINT_URL || 'http://127.0.0.1:8780/#p=prj-j1h4&r=rm_z5aday');
-  let alive = false;
   try {
-    const hr = await fetch('http://127.0.0.1:8780/api/health', { signal: AbortSignal.timeout(2000) });
-    alive = hr.ok;
-  } catch { alive = false; }
-
-  if (!alive) {
-    fail('真实浏览器渲染门禁', '本地 8780 服务未启动，无法完成默认渲染验证（启动 node server.mjs 后重跑）');
-  } else {
+    const status=await checkMain();
+    ok('主实例版本与项目索引', status.version+' · '+status.backendHash+' · '+status.projects+' 个项目');
+  } catch(e) {
+    fail('主实例版本与项目索引',e.message+'（运行 npm run check:live）');
+  }
+  const urlArgIdx=process.argv.indexOf('--url');
+  const explicit=(urlArgIdx>=0 && process.argv[urlArgIdx+1]) || process.env.LINT_URL;
+  async function checkBrowser(targetUrl) {
     let browser;
     try {
       const candidates = [process.env.PLAYWRIGHT_PATH, 'playwright-core', path.join(os.homedir(), 'node_modules', 'playwright-core', 'index.js')].filter(Boolean);
@@ -354,6 +352,11 @@ if (!process.argv.includes('--no-render') && process.env.CI !== 'true') {
       fail('真实浏览器渲染门禁', e.message);
     }
   }
+  if(explicit)await checkBrowser(explicit);
+  else await withTestInstance(async ({url})=>{
+    const fixture=await browserProjects(url);
+    await checkBrowser(url+'/#p='+fixture.main);
+  });
 }
 
 console.log(`\nLint 完成: ${passed} 通过, ${failed} 失败`);

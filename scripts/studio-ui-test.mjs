@@ -163,6 +163,16 @@ async function testContinuity(){
     await p.locator('[data-project="'+id+'"]').first().click();
     await stage.waitFor();
     assert.equal(await p.evaluate(()=>window.StudioCmdKHooks.getContext().pid),id);
+    // 在已打开的标签页送达一次新版指纹，必须发生真实导航并恢复原项目。
+    const prior=await p.evaluate(()=>performance.timeOrigin);
+    await p.route('**/api/live',async route=>{
+      const response=await route.fetch();
+      const signal=await response.json();
+      await route.fulfill({response,json:{...signal,uiHash:'next-build'}});
+    },{times:1});
+    await p.waitForFunction(old=>performance.timeOrigin!==old,prior,{timeout:11500});
+    await stage.waitFor();
+    assert.equal(await p.evaluate(()=>window.StudioCmdKHooks.getContext().pid),id);
     assert.deepEqual(errors,[]);
     console.log('PASS 批注转评审、原卡定位、退回留证、练习返回不自动推进');
   }finally{await p.close()}

@@ -4,9 +4,8 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {chromium} from 'playwright-core';
-const url='http://127.0.0.1:18851';
-Object.assign(process.env,{STUDIO_DATA:fs.mkdtempSync(os.tmpdir()+'/sidebar-'),STUDIO_URL:url,PORT:'18851',HOST:'127.0.0.1',STUDIO_SIDEBAR:'1'});
-const {server}=await import('../server.mjs');
+import {openTestSidebar,openJobs,clickPreviewButton} from './test-instance.mjs';
+const {url,dispose}=await openTestSidebar();
 const proc=spawn(process.execPath,['mcp.mjs'],{windowsHide:true});
 const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
 let id=0;
@@ -45,7 +44,7 @@ assert.ok(r.notes[0].anchor.region);
 const ref={id:r.id,session:crypto.randomUUID()};
 await invoke('review.claim',ref);
 await invoke('review.propose',{...ref,text:'为计数器添加点击处理'});
-await p.selectOption('#mode','job');
+await openJobs(p);
 await click('批准执行');
 await p.getByText(/已授权，待领取/).first().waitFor();
 await invoke('review.claim',ref);
@@ -53,15 +52,12 @@ await invoke('review.deliver',{...ref,text:'点击计数',preview:{itemId:r.note
 await p.getByText('原型已更新',{exact:true}).first().waitFor();
 await p.reload();
 await p.waitForSelector('#stage[data-tool=select]');
-const button=p.frameLocator('.pv-body iframe').last().locator('button');
-await button.click();
-
-assert.equal(await button.innerText(),'1');
+assert.equal(await clickPreviewButton(p),'1');
 await p.keyboard.press('Escape');
-await p.selectOption('#mode','job');
+await openJobs(p);
 await click('验收通过');
 await p.getByText(/已验收/).first().waitFor();
 assert.equal((await feedback()).status,'accepted');
 await p.screenshot({path:os.tmpdir()+'/studio-review-edge.png'});
 console.log('PASS Edge + MCP, scripted agent and human, persisted interactive preview');
-}finally{proc.stdin.end();await b.close();server.close();server.closeAllConnections()}
+}finally{proc.stdin.end();await b.close();await dispose()}

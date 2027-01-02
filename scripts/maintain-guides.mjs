@@ -144,7 +144,7 @@ export function generate(files) {
   const ui=strings(manifest,'UI_ASSETS'), tools=strings(manifest,'MCP_TOOL_NAMES');
   const html=files.get('public/index.html');
   const refs=Array.from(html.matchAll(/(?:src|href)=["']\/([\w./-]+\.(?:m?js|css))["']/g),m=>m[1]);
-  const embedded=Array.from(files.get('server.mjs').matchAll(/path\.join\(PUBLIC_DIR,\s*['"]([\w./-]+\.(?:m?js|css))['"]\)/g),m=>m[1]);
+  const embedded=Array.from(files.get('server.mjs').matchAll(/(?:frontendFiles\.asset\(|path\.join\(PUBLIC_DIR,)\s*['"]([\w./-]+\.(?:m?js|css))['"]\)/g),m=>m[1]);
   same(ui,['index.html',...refs,...embedded],'前端清单与页面及服务端加载项');
   same(ui,sources.filter(f=>f.startsWith('public/')).map(f=>f.slice(7)),'前端清单与磁盘');
   same(tools,Array.from(files.get('mcp.mjs').matchAll(/\{\s*name:\s*['"](studio_[a-z_]+)['"]\s*,\s*description:/g),m=>m[1]),'MCP 清单与实现');

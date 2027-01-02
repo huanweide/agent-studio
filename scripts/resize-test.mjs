@@ -4,9 +4,8 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {chromium} from 'playwright-core';
-const url='http://127.0.0.1:18855';
-Object.assign(process.env,{STUDIO_DATA:fs.mkdtempSync(os.tmpdir()+'/sidebar-'),STUDIO_URL:url,PORT:'18855',HOST:'127.0.0.1',STUDIO_SIDEBAR:'1'});
-const {server}=await import('../server.mjs');
+import {openTestSidebar} from './test-instance.mjs';
+const {url,dispose}=await openTestSidebar();
 const proc=spawn(process.execPath,['mcp.mjs'],{windowsHide:true});
 const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
 let id=0;
@@ -64,4 +63,4 @@ const focus=await card.boundingBox();
 assert.ok(focus.x>=0 && focus.x+focus.width<=421);
 assert.equal(await p.locator('.preview.selected').count(),1);
 console.log('PASS resize, no overlap, click, iframe scroll, middle drag across cards, zoom, manual camera');
-}finally{proc.stdin.end();await b.close();server.close();server.closeAllConnections()}
+}finally{proc.stdin.end();await b.close();await dispose()}

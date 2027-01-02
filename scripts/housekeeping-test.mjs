@@ -187,6 +187,8 @@ assert.equal(aout2.handled, false);
 assert.equal(aout2.thread.messages.length, 1, '未命中的口令不写线程');
 
 // ---------- 9. 隔离服务端到端（临时数据目录 + 随机端口） ----------
+// 独立的命令测试只创建消息文件，不能把它伪装成正式的已索引项目。
+fs.renameSync(pdir, path.join(tmp, 'command-fixture'));
 const srvMod = await import('../server.mjs');
 const server = srvMod.server;
 await new Promise((res) => server.listen(0, '127.0.0.1', res));

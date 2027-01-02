@@ -5,10 +5,13 @@ const files=worktree(), doc=files.get(guide);
 const changed=(f,v)=>new Map(files).set(f,v);
 const alter=(f,x,y)=>changed(f,files.get(f).replace(x,y));
 assert.equal(generate(files),doc);
+// 拆分提交时，暂存版本可能仍通过原路径加载预览手势。
+const legacy=alter('server.mjs',"frontendFiles.asset('preview-gestures.js')","fs.readFileSync(path.join(PUBLIC_DIR,'preview-gestures.js'))");
+assert.equal(generate(legacy),doc);
 assert.equal(generate(changed(guide,doc+'\n手写补充\n')),doc+'\n手写补充\n');
 assert.throws(()=>generate(changed('lib/unmapped.mjs','')),/职责归属/);
 assert.throws(()=>generate(alter('public/index.html','/app.js','/old.js')),/前端清单/);
-assert.throws(()=>generate(alter('server.mjs',"'preview-gestures.js'","'old-preview.js'")),/前端清单/);
+assert.throws(()=>generate(alter('server.mjs',"frontendFiles.asset('preview-gestures.js')","frontendFiles.asset('old-preview.js')")),/前端清单/);
 assert.throws(()=>generate(alter('lib/manifest.mjs',"'studio_team'","'studio_bad'")),/MCP 清单/);
 assert.throws(()=>generate(alter(guide,'<!-- studio:auto:end -->','')),/标记/);
 assert.throws(()=>generate(alter('server.mjs',"const VERSION = '","const VERSION = '0.")),/版本不一致/);

@@ -1,13 +1,13 @@
 // Explicit read-only preflight before changing a client's MCP endpoint.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import {frontend,backendHash} from '../lib/runtime.mjs';
+import {inspectIndex} from '../lib/project-index.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { UI_ASSETS, MCP_TOOL_NAMES } from '../lib/manifest.mjs';
+import { MCP_TOOL_NAMES } from '../lib/manifest.mjs';
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
 const expectedTools=MCP_TOOL_NAMES;
-const uiFiles=UI_ASSETS;
 const identityPath=p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p);
 export function validateUrl(value){
   const u=new URL(value);
@@ -43,16 +43,17 @@ export async function check({url,data,project}){
   if(!data||!path.isAbsolute(data)||!project||!/^[a-z0-9][a-z0-9-]*$/.test(project))
     throw Error('需要 --data=<绝对数据目录> 与 --project=<准确项目ID>');
   const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
-  const hash=createHash('sha256');
-  for(const name of uiFiles)hash.update(fs.readFileSync(path.join(root,'public',name)));
-  const uiHash=hash.digest('hex').slice(0,10);
+  const {uiHash}=frontend(root);
   async function get(endpoint){
     const r=await fetch(url+endpoint,{redirect:'error',signal:AbortSignal.timeout(3000)});
     if(!r.ok)throw Error('工作室读取失败: HTTP '+r.status);
     return r.json();
   }
-  verifyHealth(await get('/api/health'),{url,data,version,uiHash});
-  verifyProject(await get('/api/studio'),project);
+  const health=await get('/api/health');
+  verifyHealth(health,{url,data,version,uiHash});
+  if(health.backendHash!==backendHash(root))throw Error('后端代码与运行实例不一致');
+  const ids=inspectIndex(data,health,{rejectPending:true});
+  verifyProject({projects:ids.map(id=>({id}))},project);
   const requests=[
     {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18'}},
     {jsonrpc:'2.0',id:2,method:'tools/list'},

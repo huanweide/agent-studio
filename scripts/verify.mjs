@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
+import {withTestInstance,browserProjects,testEnv} from './test-instance.mjs';
 import vm from 'node:vm';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -14,32 +14,10 @@ const IS_CI = process.argv.includes('--ci');
 // CI 模式下指向临时数据目录（供测试直读磁盘文件，等价全新进程冷读）
 let CI_DATA_DIR = null;
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const SHOT_DIR = process.env.STUDIO_SHOT_DIR || path.join(ROOT, 'docs', 'screenshots');
+const SHOT_DIR = process.env.STUDIO_SHOT_DIR || (!IS_CI && fs.mkdtempSync(path.join(os.tmpdir(),'studio-shots-')));
 
-let BASE = process.env.STUDIO_URL || 'http://127.0.0.1:8780';
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const port = srv.address().port;
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
-
-async function waitForHealth(url, timeoutMs = 8000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    try {
-      const r = await fetch(`${url}/api/health`);
-      if (r.ok) return;
-    } catch { /* retrying */ }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`服务在 ${timeoutMs}ms 内未就绪: ${url}`);
-}
+let BASE;
+let sandbox;
 
 function resolvePlaywright() {
   const candidates = [
@@ -391,17 +369,9 @@ async function testProtocolAndSecurity() {
 
     // ---- A2-04(2027-01-01):中断恢复——重启只会得到完整旧版或完整新版;重复恢复无新事件 ----
     if (CI_DATA_DIR) {
-      const mkServer = async () => {
-        const port = await getFreePort();
-        const proc = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-          env: { ...process.env, PORT: String(port), STUDIO_DATA: CI_DATA_DIR() },
-          stdio: 'ignore',
-        });
-        await waitForHealth(`http://127.0.0.1:${port}`);
-        return { port, proc };
-      };
+      const mkServer=sandbox.launch;
       const reqTo = (port, urlPath) => fetch(`http://127.0.0.1:${port}${urlPath}`).then(async (r) => ({ status: r.status, data: await r.json().catch(() => null) }));
-      const waitDead = (proc) => new Promise((r) => { proc.once('exit', r); proc.kill(); setTimeout(r, 1500); });
+      const waitDead=sandbox.stop;
       const projDir = path.join(CI_DATA_DIR(), 'projects', pid);
       const readLocal = (name) => { try { return JSON.parse(fs.readFileSync(path.join(projDir, name), 'utf8')); } catch { return null; } };
       const writeLocal = (name, obj) => fs.writeFileSync(path.join(projDir, name), JSON.stringify(obj));
@@ -654,7 +624,7 @@ async function testProtocolAndSecurity() {
 async function testMcp() {
   console.log('2) MCP stdio 工具链检查...');
   const proc = spawn(process.execPath, [path.join(ROOT, 'mcp.mjs')], {
-    env: { ...process.env, STUDIO_URL: BASE },
+    env: { ...testEnv(sandbox.data,new URL(BASE).port), STUDIO_URL: BASE },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const lines = [];
@@ -712,19 +682,22 @@ async function testBrowser() {
   const { chromium } = resolvePlaywright();
   const executablePath = resolveBrowserPath();
   if (!executablePath) throw new Error('找不到本地 Edge/Chrome，请设置 BROWSER_PATH');
+  const fixture=await browserProjects(BASE);
   fs.mkdirSync(SHOT_DIR, { recursive: true });
+  console.log('临时截图目录 '+SHOT_DIR);
   const browser = await chromium.launch({ executablePath, headless: true });
+  try {
   const errors = [];
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await page.goto(BASE+'/#p='+fixture.main, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-project]');
   if (await page.locator('body.panel-closed').count()) await page.click('#btn-open-panel');
-  await page.locator('[data-project]').filter({ hasText: 'agent工作室 · 自举迭代' }).click();
-  await page.waitForFunction(() => document.getElementById('brand-name')?.textContent?.includes('agent工作室 · 自举迭代'));
+  await page.locator('[data-project="'+fixture.main+'"]').click();
+  await page.waitForFunction(() => document.getElementById('brand-name')?.textContent?.includes('画布验收'));
   await page.locator('#room-list-work .lp-item').filter({ hasText: '主画布' }).click();
   await page.waitForSelector('.card.preview[data-id]');
   const canvasProject = await page.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('p'));
@@ -767,7 +740,7 @@ async function testBrowser() {
   assert.ok((await page.locator('.heart-pill').count()) >= 1, '主画布应显示未处理红心 ♥ 提示');
   await page.screenshot({ path: path.join(SHOT_DIR, 'hero-canvas.png') });
 
-  await page.locator('.card.mark').first().click({ force: true });
+  await page.locator('.card.mark').first().click();
   await page.waitForSelector('#popover:not(.hidden)');
   assert.equal(await page.locator('#pop-reply').count(), 0, '批注弹窗不应包含内部聊天输入框');
   await page.keyboard.press('Escape');
@@ -823,8 +796,8 @@ async function testBrowser() {
   await page.click('#zoom-fit');
 
   // 打开交互式教学项目（study 模板），检查独立 /view/ 页及空 Agent 在场状态
-  await page.locator('[data-project]').filter({ hasText: '交互式教学与思维导图' }).click();
-  await page.waitForFunction(() => document.getElementById('brand-name')?.textContent?.includes('交互式教学与思维导图'));
+  await page.locator('[data-project="'+fixture.study+'"]').click();
+  await page.waitForFunction(() => document.getElementById('brand-name')?.textContent?.includes('独立导图验收'));
   await page.waitForSelector('.card.svg[data-id]');
   await page.waitForSelector('#agent-strip .agent-empty');
   await page.locator('#agent-strip .agent-empty').click();
@@ -853,42 +826,24 @@ async function testBrowser() {
   assert.equal(mmHidden, true, '420px 窄屏应隐藏小地图');
   await np.screenshot({ path: path.join(SHOT_DIR, 'narrow-sidebar.png') });
 
-  await browser.close();
   assert.equal(errors.length, 0, '浏览器存在报错: ' + errors.join('; '));
   console.log('   ✓ 1440x900 四横图场景 + 420x820 窄侧栏零溢出全通过');
+  }finally{await browser.close()}
 }
 
 async function main() {
   testRenderMdUnit();
-  let child = null;
-  let tmpDataDir = null;
-  if (IS_CI) CI_DATA_DIR = () => tmpDataDir;
-  try {
-    if (IS_CI) {
-      const port = await getFreePort();
-      tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-studio-ci-'));
-      BASE = `http://127.0.0.1:${port}`;
-      child = spawn(process.execPath, [path.join(ROOT, 'server.mjs')], {
-        env: { ...process.env, PORT: String(port), STUDIO_DATA: tmpDataDir },
-        stdio: 'ignore',
-      });
-      await waitForHealth(BASE);
-      console.log(`[CI] 已在临时端口 ${port} 拉起隔离服务 (${tmpDataDir})`);
-    }
+  await withTestInstance(async instance=>{
+    sandbox=instance;
+    BASE=instance.url;
+    CI_DATA_DIR=()=>instance.data;
+    console.log('隔离实例已核对，所有写入测试使用临时目录');
     await testProtocolAndSecurity();
     await testMcp();
     if (!IS_CI) await testBrowser();
-    else console.log('3) [CI 模式] 跳过真浏览器 UI 截图验收（本机完整模式可执行 npm run verify）');
+    else console.log('CI 模式跳过浏览器，完整验收使用 npm run verify');
     console.log('ALL VERIFICATIONS PASSED.');
-  } finally {
-    if (child && !child.killed) {
-      child.kill();
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    if (tmpDataDir && fs.existsSync(tmpDataDir)) {
-      fs.rmSync(tmpDataDir, { recursive: true, force: true });
-    }
-  }
+  });
 }
 
 if(process.argv.includes('--review-edge')) await import('./review-edge-test.mjs');

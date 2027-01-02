@@ -26,7 +26,7 @@ foreach ($d in @('lib', 'public', 'skills')) {
 
 $ScriptsDst = Join-Path $StageApp 'scripts'
 New-Item -ItemType Directory -Force $ScriptsDst | Out-Null
-foreach ($sf in @('board.mjs', 'lint-board.mjs', 'review-test.mjs', 'assistant-test.mjs', 'housekeeping-test.mjs', 'collab-test.mjs', 'studio-ui-test.mjs', 'learning-test.mjs', 'continuity-test.mjs', 'team-test.mjs', 'perf-protocol-test.mjs', 'report-test.mjs', 'library-test.mjs', 'v21-upgrade-test.mjs', 'wake-test.mjs', 'owned-edge-test.mjs', 'element-test.mjs', 'resize-test.mjs', 'review-edge-test.mjs', 'dock-guard-test.mjs', 'dock-test.mjs', 'check-connection.mjs', 'connection-check-test.mjs', 'connection-check-integration.mjs', 'art.mjs', 'seed-demo.mjs', 'lint.mjs', 'maintain-guides.mjs', 'maintain-guides-test.mjs', 'skills-mcp-guard.mjs', 'verify.mjs')) {
+foreach ($sf in @('board.mjs', 'lint-board.mjs', 'review-test.mjs', 'assistant-test.mjs', 'housekeeping-test.mjs', 'collab-test.mjs', 'studio-ui-test.mjs', 'learning-test.mjs', 'isolation-test.mjs', 'runtime-test.mjs', 'test-instance.mjs', 'check-live.mjs', 'continuity-test.mjs', 'team-test.mjs', 'perf-protocol-test.mjs', 'report-test.mjs', 'library-test.mjs', 'v21-upgrade-test.mjs', 'wake-test.mjs', 'owned-edge-test.mjs', 'element-test.mjs', 'resize-test.mjs', 'review-edge-test.mjs', 'dock-guard-test.mjs', 'dock-test.mjs', 'check-connection.mjs', 'connection-check-test.mjs', 'connection-check-integration.mjs', 'art.mjs', 'seed-demo.mjs', 'lint.mjs', 'maintain-guides.mjs', 'maintain-guides-test.mjs', 'skills-mcp-guard.mjs', 'verify.mjs')) {
   $src = Join-Path $Root "scripts\$sf"
   if (Test-Path $src) { Copy-Item $src (Join-Path $ScriptsDst $sf) -Force }
 }

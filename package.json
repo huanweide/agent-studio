@@ -15,6 +15,7 @@
     "lint:board": "node scripts/lint-board.mjs",
     "mcp": "node mcp.mjs",
     "lint": "node scripts/lint.mjs",
+    "check:live": "node scripts/check-live.mjs",
     "check:connection": "node scripts/check-connection.mjs",
     "doctor": "node agent.mjs doctor",
     "metrics": "node agent.mjs metrics",
@@ -24,14 +25,14 @@
     "guides:refresh": "node scripts/maintain-guides.mjs refresh",
     "guides:check": "node scripts/maintain-guides.mjs check",
     "guides:audit": "node scripts/maintain-guides.mjs audit",
-    "check": "node scripts/maintain-guides.mjs check && node scripts/maintain-guides-test.mjs && node scripts/lint.mjs && node scripts/skills-mcp-guard.mjs && node scripts/learning-test.mjs && node scripts/continuity-test.mjs && node scripts/dock-guard-test.mjs && node scripts/connection-check-test.mjs && node scripts/connection-check-integration.mjs && node scripts/housekeeping-test.mjs && node scripts/collab-test.mjs && node scripts/team-test.mjs && node scripts/perf-protocol-test.mjs && node scripts/report-test.mjs && node scripts/library-test.mjs && node scripts/v21-upgrade-test.mjs && node scripts/verify.mjs --ci",
+    "check": "node scripts/maintain-guides.mjs check && node scripts/maintain-guides-test.mjs && node scripts/lint.mjs && node scripts/skills-mcp-guard.mjs && node scripts/learning-test.mjs && node scripts/isolation-test.mjs && node scripts/runtime-test.mjs && node scripts/continuity-test.mjs && node scripts/dock-guard-test.mjs && node scripts/connection-check-test.mjs && node scripts/connection-check-integration.mjs && node scripts/housekeeping-test.mjs && node scripts/collab-test.mjs && node scripts/team-test.mjs && node scripts/perf-protocol-test.mjs && node scripts/report-test.mjs && node scripts/library-test.mjs && node scripts/v21-upgrade-test.mjs && node scripts/verify.mjs --ci",
     "test:v21": "node scripts/v21-upgrade-test.mjs",
     "test:perf": "node scripts/perf-protocol-test.mjs",
     "test:report": "node scripts/report-test.mjs",
     "test:library": "node scripts/library-test.mjs",
     "pack:release": "pwsh.exe -ExecutionPolicy Bypass -File scripts/build-release.ps1",
     "test:housekeeping": "node scripts/housekeeping-test.mjs",
-    "test:studio-ui": "node scripts/studio-ui-test.mjs",
+    "test:studio-ui": "node scripts/studio-ui-test.mjs && node scripts/review-edge-test.mjs && node scripts/owned-edge-test.mjs",
     "test:collab": "node scripts/collab-test.mjs"
   }
 }

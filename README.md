@@ -195,12 +195,16 @@ Agent（17 MCP 工具 / CLI）── POST /batch  ──┘       │           
 ## 校验与质量门禁
 
 ```bash
-npm run check           # 20 项 static/lint 守卫 + 12 套隔离端到端测试（含 v2.1 安全/并发/100 项蓝图）+ verify:ci
-npm run test:studio-ui  # Playwright 真机浏览器回归（图谱、提示词库 srcdoc、100 项蓝图、暗色对比度 ≥4.5:1、Esc）
+npm run check:live      # 只读核对本机 8780 的版本、前后端指纹和项目目录
+npm run check           # 本机先核对常驻实例，再运行隔离测试。CI 用临时副本复现版本与数据错误
+npm run verify          # 临时项目、独立端口、双视口浏览器，截图默认写入系统临时目录
+npm run test:studio-ui  # Edge 页面、评审、助手交付及旧标签页刷新
 npm run doctor          # 本地服务与数据存储健康检查
 ```
 
-所有关键规矩都固化在代码与门禁中，而非只写在文档里——见 [`AGENTS.md`](AGENTS.md) 与 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+服务在启动时固定界面文件。修改代码后重启服务，再运行 `npm run check:live`。如果报告索引不一致，先保留原目录，核对是否有另一个进程使用了同一份数据。
+
+关键规则都固化在代码与门禁中，而非只写在文档里——见 [`AGENTS.md`](AGENTS.md) 与 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ---
 

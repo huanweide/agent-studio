@@ -11,9 +11,8 @@ const evidence=fs.mkdtempSync(os.tmpdir()+'/owned-edge-');
 console.log('evidence',evidence,live?'LIVE':'SCRIPTED');
 const root=fs.mkdtempSync(os.tmpdir()+'/owned-work-');
 process.env.STUDIO_LOW='1';
-const url='http://127.0.0.1:18864';
-Object.assign(process.env,{STUDIO_DATA:fs.mkdtempSync(os.tmpdir()+'/sidebar-'),STUDIO_URL:url,PORT:'18864',HOST:'127.0.0.1',STUDIO_SIDEBAR:'1'});
-const {server,loadProject,saveCtx,invoke:apply}=await import('../server.mjs');
+import {openTestSidebar,openJobs,clickPreviewButton} from './test-instance.mjs';
+const {url,dispose,loadProject,saveCtx,invoke:apply}=await openTestSidebar();
 const proc=spawn(process.execPath,['mcp.mjs'],{windowsHide:true});
 const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
 let id=0;
@@ -66,7 +65,7 @@ assert.ok(r.notes[0].anchor.region);
 assert.equal(r.assignee,'local-owner');
 assert.throws(()=>apply(project,'review.claim',{id:r.id,session:'other'},{kind:'agent',name:'other'}),/原助手/);
 stop=start();
-await p.selectOption('#mode','job');
+await openJobs(p);
 await p.getByText('批准执行',{exact:true}).first().waitFor({timeout:live?150000:9000});
 stop();
 assert.equal(ctx.state.reviews.at(-1).thread,initial.thread);
@@ -82,12 +81,9 @@ assert.equal(delivered.artifact.itemId,owner.card);
 assert.equal(delivered.status,'delivered');
 await p.reload();
 await p.waitForSelector('#stage[data-tool=select]');
-const button=p.frameLocator('.pv-body iframe').last().locator('button');
-await button.click();
-
-assert.equal(await button.innerText(),'1');
+assert.equal(await clickPreviewButton(p),'1');
 await p.keyboard.press('Escape');
-await p.selectOption('#mode','job');
+await openJobs(p);
 await p.screenshot({path:evidence+'/delivered.png'});
 console.log('PASS owned review',live?'LIVE CLI, scripted approval':'SCRIPTED', 'pending human acceptance');
-}finally{stop?.();proc.stdin.end();await b.close();server.close();server.closeAllConnections()}
+}finally{stop?.();proc.stdin.end();await b.close();await dispose()}

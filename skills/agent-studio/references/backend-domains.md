@@ -12,14 +12,16 @@
 
 | 域 | 唯一正本模块 | 主要入口（HTTP / MCP / CLI） | 状态落盘与约束 | 回归测试 |
 |---|---|---|---|---|
-| 01 统一总线与项目路由 | `server.mjs`、`lib/manifest.mjs`、`lib/capabilities.mjs` | `/api/projects`、`/api/projects/:id/action`、`/api/open`、`studio_invoke` | `studio-data/projects/<pid>/{project,state}.json` + `events.jsonl`；资源与工具清单以 `manifest.mjs` 为唯一正本 | `scripts/verify.mjs`、`scripts/lint.mjs` |
-| 02 实时流、批事务与按需投影 | `lib/events-bus.mjs`、`lib/batch.mjs`、`lib/projection.mjs`、`lib/tx.mjs`、`lib/store.mjs` | `/api/projects/:id/stream`、`/batch`、`studio_batch`、`studio_state(?view=summary\|room\|atlas\|reports\|full)`、`studio_feedback(waitSeconds)` | 真原子延迟落盘，失败 100% 回滚，未定义 `$ref` 400 fail-fast | `scripts/perf-protocol-test.mjs`、`scripts/v21-upgrade-test.mjs` |
+| 01 统一总线与项目路由 | `server.mjs`、`lib/runtime.mjs`、`lib/manifest.mjs`、`lib/capabilities.mjs` | `/api/projects`、`/api/projects/:id/action`、`/api/open`、`studio_invoke` | `studio-data/projects/<pid>/{project,state}.json` + `events.jsonl`；资源与工具清单以 `manifest.mjs` 为唯一正本 | `scripts/verify.mjs`、`scripts/lint.mjs` |
+| 02 实时流、批事务与按需投影 | `lib/events-bus.mjs`、`lib/batch.mjs`、`lib/projection.mjs`、`lib/tx.mjs`、`lib/store.mjs`、`lib/project-index.mjs` | `/api/projects/:id/stream`、`/batch`、`studio_batch`、`studio_state(?view=summary\|room\|atlas\|reports\|full)`、`studio_feedback(waitSeconds)` | 真原子延迟落盘，失败 100% 回滚，未定义 `$ref` 400 fail-fast | `scripts/perf-protocol-test.mjs`、`scripts/v21-upgrade-test.mjs` |
 | 03 协作秩序、工位与架构图谱 | `lib/collab.mjs`、`lib/team.mjs`、`lib/reviews.mjs`、`lib/shared-areas.mjs`、`lib/dock.mjs`、`lib/wake.mjs` | `agent.*`、`atlas.*`、`studio_team`、`node agent.mjs team` | 工作树越界 409 + hint、共享点自动提醒、双工位委托/复核 | `scripts/collab-test.mjs`、`scripts/team-test.mjs` |
 | 04 活报告、交接蓝图与概念图书馆 | `lib/reports.mjs`、`lib/handoff-catalog.mjs`、`lib/library.mjs`、`lib/templates.mjs`、`lib/learning.mjs`、`lib/concepts.mjs`、`lib/teaching-style.mjs` | `studio_report`、`studio_library`、`/api/handoff-catalog` | 11 种声明式区块 + 字段 Diff；100 项交接蓝图；图书馆跨进程文件锁 + 别名冲突 409 | `scripts/report-test.mjs`、`scripts/library-test.mjs`、`scripts/v21-upgrade-test.mjs` |
 | 05 管家、助手与模型路由 | `lib/housekeeping.mjs`、`lib/assistant.mjs`、`lib/assistant-commands.mjs`、`lib/llm.mjs`、`lib/codex.mjs`、`lib/deepseek.mjs`、`lib/gemini.mjs`、`lib/siliconflow.mjs` | `studio.tidy/cleanup/schedule`、右侧助手口令 | 密钥只读环境变量；定时巡检每 30s 检查 | `scripts/housekeeping-test.mjs`、`scripts/assistant-test.mjs` |
 | 06 前端画布、侧栏壳与工具入口 | `public/app.js`、`public/assistant.js`、`public/report-renderer.js`、`public/library-ui.js`、`public/studio-v2.css`、`mcp.mjs`、`agent.mjs`、`sidebar.mjs`、`desktop.mjs`、`review-local.mjs` | 8780 主服务、8793 侧栏（`desktop-data`）、MCP stdio / CLI | 层阶 `.overlay:80 > #copilot:62`；暗色对比度 ≥4.5:1；>40 卡视口剔除 | `scripts/studio-ui-test.mjs` |
 
 ## 改动前先定位
+
+- 运行版本由 `npm run check:live` 核验。写入型验证用 `scripts/test-instance.mjs` 或先设置独立临时目录再动态加载工作室模块。
 
 - 退回后的评审保留原批注和旧回执。读 `studio_feedback`，讨论和执行使用本轮 `revisionId`，交付验收使用 `deliveryId`。学习受阻响应的 `practice` 只供定位，不能自动重放原操作。
 - 事务中断与新旧评审兼容由 `scripts/continuity-test.mjs` 验证。跨项目同步词库的 `learn.collect` 必须单独调用，批次内明确传 `syncLibrary:false`。
@@ -35,17 +37,17 @@
 
 | 前端意图 | 复用动作 | 入口行号（app.js → server.mjs） | 何时拆开或被拦 |
 |---|---|---|---|
-| 保存批注草稿 | `localStorage` | 2652 → 本机 | 仅此浏览器，尚未提交评审 |
-| 批注提交评审 | `review.submit` | 2264、2465、2531 → 1200 → reviews.mjs 13 | 已生成批注，勿再另建。同轮同内容去重，改内容 409，Agent 提交 403 |
-| 退回交付 | `review.return` | 2614 → 1204 | 本人给出退回原因，重新讨论。旧批准与旧回执不可复用 |
-| 流程受阻 | `flow.check` | 3227 → 1709 | 学习受阻返回练习位置，回到流程后由本人重新操作 |
-| 直接加项目批注 | `mark.create` | 直接调用 → 1217 | 不建评审轮次。空文字 400，失效卡片 404 |
-| 批注关单 | `mark.resolve` | 2271 → 1252 | 人和 Agent 均可，需已有 markId |
-| 批注重开 | `mark.reopen` | 2272 → 1261 | 人和 Agent 均可，需已有 markId |
-| 新增卡片 | `item.add` | 3666、4389 → 922 | 新建对象，返回新 id |
-| 编辑或移动卡片 | `item.update` | 2772、2784、2796、2809、3843、3867、4214 → 1021 | 复用原 id，已删除先恢复 |
-| 文档追加段落 | `doc.append` | 3208 → 1596 | 锁定 423，失效 docId 不可回退到另一文档 |
-| 切换文档状态 | `doc.setStatus` | 3189、3190 → 1633 | 改变锁定状态，不写正文 |
+| 保存批注草稿 | `localStorage` | 2651 → 本机 | 仅此浏览器，尚未提交评审 |
+| 批注提交评审 | `review.submit` | 2264、2464、2530 → 1198 → reviews.mjs 13 | 已生成批注，勿再另建。同轮同内容去重，改内容 409，Agent 提交 403 |
+| 退回交付 | `review.return` | 2613 → 1202 | 本人给出退回原因，重新讨论。旧批准与旧回执不可复用 |
+| 流程受阻 | `flow.check` | 3226 → 1707 | 学习受阻返回练习位置，回到流程后由本人重新操作 |
+| 直接加项目批注 | `mark.create` | 直接调用 → 1215 | 不建评审轮次。空文字 400，失效卡片 404 |
+| 批注关单 | `mark.resolve` | 2271 → 1250 | 人和 Agent 均可，需已有 markId |
+| 批注重开 | `mark.reopen` | 2272 → 1259 | 人和 Agent 均可，需已有 markId |
+| 新增卡片 | `item.add` | 3665、4388 → 920 | 新建对象，返回新 id |
+| 编辑或移动卡片 | `item.update` | 2771、2783、2795、2808、3842、3866、4213 → 1019 | 复用原 id，已删除先恢复 |
+| 文档追加段落 | `doc.append` | 3207 → 1594 | 锁定 423，失效 docId 不可回退到另一文档 |
+| 切换文档状态 | `doc.setStatus` | 3188、3189 → 1631 | 改变锁定状态，不写正文 |
 
 跨工作区写入　受 `guardRoomWrite` 保护的动作会拒绝越界 Agent（409）。先核对归属。批量 `/batch` 必须把 `library.upsert`、`library.mark`、`studio.schedule` 拆成单步。
 
@@ -57,7 +59,7 @@
 
 工具入口（17 项）　`studio_team`、`studio_projects`、`studio_templates`、`studio_capabilities`、`studio_create_project`、`studio_upload`、`studio_state`、`studio_ui`、`studio_invoke`、`studio_batch`、`studio_report`、`studio_library`、`studio_feedback`、`studio_brief`、`studio_open`、`studio_export`、`studio_board`
 
-- `server.mjs`　`invoke` L603、`invokeCore` L629、`commitSingleTx` L621
+- `server.mjs`　`invoke` L601、`invokeCore` L627、`commitSingleTx` L619
 - `lib/tx.mjs`　`beginTx` L10、`commitTx` L44、`rollbackTx` L22
 - `public/app.js`　`renderCanvas` L1738
 <!-- studio:auto:end -->

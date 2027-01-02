@@ -4,9 +4,8 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {chromium} from 'playwright-core';
-const url='http://127.0.0.1:18856';
-Object.assign(process.env,{STUDIO_DATA:fs.mkdtempSync(os.tmpdir()+'/sidebar-'),STUDIO_URL:url,PORT:'18856',HOST:'127.0.0.1',STUDIO_SIDEBAR:'1'});
-const {server}=await import('../server.mjs');
+import {openTestSidebar} from './test-instance.mjs';
+const {url,dispose}=await openTestSidebar();
 const proc=spawn(process.execPath,['mcp.mjs'],{windowsHide:true});
 const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
 let id=0;
@@ -77,4 +76,4 @@ const external=JSON.parse(await call('studio_feedback',{project})).reviews.at(-1
 assert.equal(external.notes[0].text,'外部坐标');
 assert.ok(external.notes[0].anchor.region&&!external.notes[0].anchor.element);
 console.log('URL card with simulated foreign message: coordinate fallback PASS');
-}finally{proc.stdin.end();await b.close();server.close();server.closeAllConnections()}
+}finally{proc.stdin.end();await b.close();await dispose()}

@@ -22,6 +22,10 @@
 
 | 规则 | 强制机制 |
 |---|---|
+| 写入测试先设临时目录，不能复用主库或固定端口 | `lib/store.mjs`、`scripts/test-instance.mjs`、`scripts/isolation-test.mjs` |
+| 项目索引与目录一致，过期写入被拒绝 | `lib/project-index.mjs`、`updateProjects`、`scripts/isolation-test.mjs` |
+| 常驻主服务与源码一致，核验不得触发存档恢复 | `npm run check:live`、`scripts/runtime-test.mjs` |
+| 页面自动刷新和交付后助手保持可见 | `npm run test:studio-ui` |
 | 前端静态资源与 MCP 工具名零漂移 | `lib/manifest.mjs`（架构唯一正本）+ `scripts/lint.mjs`（自动校验 `index.html` 与 `mcp.mjs`） |
 | 模态弹窗不得被右侧助手栏遮挡 | `public/styles.css` 层阶（`.overlay: 80 > #copilot: 62`）+ `scripts/lint.mjs` |
 | 测试脚本不得依赖 `process.cwd()` | `scripts/lint.mjs` 扫描 `scripts/*-test.mjs` 与 `verify.mjs` |

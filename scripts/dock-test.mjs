@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
-Object.assign(process.env,{STUDIO_SIDEBAR:'1',STUDIO_DATA:fs.mkdtempSync(os.tmpdir()+'/dock-'),PORT:'18869',HOST:'127.0.0.1'});
-const {server,invoke,loadProject}=await import('../server.mjs');
+import {openTestSidebar} from './test-instance.mjs';
+const {url,dispose,loadProject,invoke}=await openTestSidebar();
 const b=await chromium.launch({channel:'msedge'});
 try{
 const p=await b.newPage({viewport:{width:1440,height:900}});
 p.setDefaultTimeout(4500);p.on('pageerror',e=>console.error(e.message));
-const url='http://127.0.0.1:18869';
 const pid=(await(await fetch(url+'/api/studio')).json()).projects[0].id;
 const card=invoke(pid,'item.add',{kind:'note',title:'贴纸测试',x:800,y:200,text:'内容'}).result.item;
 invoke(pid,'view.focus',{itemId:card.id});
@@ -44,4 +43,4 @@ if(process.argv.includes('--live')){
 await p.setViewportSize({width:420,height:800});
 assert(await p.locator('#dock-text').isVisible());
 console.log('PASS sticker, MCP layout, key validation, narrow dock');
-}finally{await b.close();server.close();server.closeAllConnections()}
+}finally{await b.close();await dispose()}

@@ -33,7 +33,6 @@
   let outputsOpen = false, outAuthor = 'all', outKind = 'all', outReview = 'all', outQuery = '';
   let atlasOpen = false, atlasSel = null;
   let mmOpen = false, mmZoom = 1, mmPan = { x: 0, y: 0 }, mmDrag = null, mmCollapsed = new Set();
-  let openAssistantFn = () => {};
   const mmState = { sc: 1, ox: 0, oy: 0 };
 
   const els = {};
@@ -557,7 +556,8 @@
       ownerAlertBeep();
       window.__studioOwnerAlert = { count: n, fresh: fresh.length, at: Date.now(), text: fresh[0].text };
       toast(`模型请你决断：${String(fresh[0].text || '').slice(0, 48)}`, 4500);
-      if (railClosed) toggleRail(true);
+      // 当前助手已在展示交付回执，保留红点和提示音，不切走用户所在的面板。
+      if (railClosed && !document.documentElement.classList.contains('assistant-open')) toggleRail(true);
       if (railView) { railView = null; renderRail(); }
     }
     list.forEach((d) => decNotified.add(d.id));
@@ -2378,7 +2378,6 @@
     localStorage.setItem('assistant-open-v2',String(open));
     requestAnimationFrame(sendVp);
   }
-  openAssistantFn=toggleAssistant;
   cpOpen.onclick=()=>toggleAssistant(true);
   cp('hide').onclick=()=>toggleAssistant(false);
   cp('history').onclick=cp('notes').onclick=showReviews;
@@ -3970,7 +3969,7 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     els.btnExport.addEventListener('click', showExport);
     els.btnHelp.addEventListener('click', showHelp);
     if (els.arCollapse) els.arCollapse.addEventListener('click', () => toggleRail(false));
-    if (els.arOpenHelper) els.arOpenHelper.addEventListener('click', () => { toggleRail(false); openAssistantFn(true); });
+    if (els.arOpenHelper) els.arOpenHelper.addEventListener('click', () => { toggleRail(false); cpOpen.click(); });
     if (els.btnTheme) els.btnTheme.addEventListener('click', () => applyTheme(document.documentElement.classList.contains('theme-dark') ? 'light' : 'dark'));
     if (els.btnOwnerAv) els.btnOwnerAv.addEventListener('click', () => openAvatarPicker(null));
     if (els.sbOwnerImg) els.sbOwnerImg.src = ownerAvatarUrl();

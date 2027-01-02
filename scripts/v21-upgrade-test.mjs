@@ -22,6 +22,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const SERVER_PATH = path.join(ROOT, 'server.mjs');
 const MCP_PATH = path.join(ROOT, 'mcp.mjs');
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-v21-tdd-'));
+process.env.STUDIO_DATA=tmpDir;
+const {join}=await import('../lib/shared-areas.mjs');
 const failures = [];
 let passed = 0;
 
@@ -62,7 +64,7 @@ async function req(base, pathname, opts = {}) {
 function callMcp(base, calls) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [MCP_PATH], {
-      env: { ...process.env, STUDIO_URL: base, STUDIO_AUTHOR: 'TDD-MCP' },
+      env: { ...testEnv(tmpDir,freePort), STUDIO_URL: base, STUDIO_AUTHOR: 'TDD-MCP' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const out = [];
@@ -87,9 +89,10 @@ function callMcp(base, calls) {
   });
 }
 
+import {testEnv} from './test-instance.mjs';
 const freePort = await getFreePort();
 const server = spawn(process.execPath, [SERVER_PATH], {
-  env: { ...process.env, PORT: String(freePort), STUDIO_DATA: tmpDir, STUDIO_NO_BROWSER: '1' },
+  env: testEnv(tmpDir,freePort),
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 
@@ -97,6 +100,7 @@ try {
   await waitServer(server);
   const port = freePort;
   const base = `http://127.0.0.1:${port}`;
+  assert.equal((await (await fetch(base+'/api/health',{redirect:'error'})).json()).dataDir,tmpDir);
 
   // 准备测试项目
   const created = await req(base, '/api/projects', {
@@ -274,7 +278,6 @@ try {
   });
 
   await test('P1-3 shared-areas area 归一化（前端 -> 前端区）', async () => {
-    const { join } = await import(new URL('../lib/shared-areas.mjs', import.meta.url).href);
     const ctx = {
       id: 'demo-area',
       project: { areas: [{ name: '前端区', roomId: 'rm_fe' }, { name: '后端区', roomId: 'rm_be' }] },
