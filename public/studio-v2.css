@@ -1079,3 +1079,15 @@ body:not(.mode-canvas) #btn-mindmap { display: none !important; }
   #topbar:not(.tb-more-open) #btn-outputs { display: none !important; }
   #topbar.tb-more-open #btn-outputs { order: -1; }
 }
+
+/* 批注与学习导航沿用工作台主题，入口与正文分开。 */
+#popover .pop-acts { flex-wrap:wrap; }
+#review-panel [data-review-origin] { margin-inline-start:10px; }
+#review-panel .review-trail { padding:10px 14px; border-left:3px solid #38836b; background:#eff7f4; color:#214939; }
+#practice-nav:not([hidden]) { display:flex; position:fixed; z-index:70; inset:auto 50% 22px auto; transform:translateX(50%); align-items:center; gap:12px; width:max-content; max-width:calc(100vw - 24px); padding:8px 10px 8px 16px; font-size:14px; border-radius:14px; border:1px solid #ccd8d4; color:#213932; background:#fff; box-shadow:0 6px 20px #14253c26; }
+#practice-nav button { font:inherit; cursor:pointer; background:#146852; color:white; border:0; border-radius:8px; padding:6px 14px; min-height:36px; }
+#practice-nav button:last-child { padding:4px 10px; color:inherit; font-size:20px; background:transparent; }
+#practice-nav button:focus-visible { outline:3px solid #bd7500; outline-offset:2px; }
+body.mode-canvas #practice-nav:not([hidden]) { bottom:94px; }
+html.theme-dark #practice-nav:not([hidden]), html.theme-dark #review-panel .review-trail { background:#172836; color:#e6f2ef; border-color:#46665f; }
+@media(max-width:720px){#practice-nav button{min-height:40px}}

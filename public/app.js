@@ -261,7 +261,7 @@
       // v1.5.0：工作室的 409/错误回执带 explain（为什么）/ hint（怎么办）/ noticeId（落在右栏的提醒）
       const err = new Error((j && j.error) || ('HTTP ' + r.status));
       err.status = r.status;
-      if (j && typeof j === 'object') { err.explain = j.explain || ''; err.hint = j.hint || ''; err.noticeId = j.noticeId || ''; }
+      if (j && typeof j === 'object') { err.explain = j.explain || ''; err.hint = j.hint || ''; err.noticeId = j.noticeId || ''; err.practice=j.practice; }
       throw err;
     }
     return j;
@@ -401,15 +401,21 @@
   async function act(action, args = {}, opts = {}) {
     if (!PJ) return null;
     const rec = !opts.fromUndo ? captureUndo(action, args) : null;
+    const target=PJ.id, ticket=switchSeq, origin=activeRoom()?.id;
     try {
-      const target=PJ.id;
       const j = await api(`/api/projects/${target}/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, args }) });
-      if(PJ?.id!==target)return null;
+      if(PJ?.id!==target || ticket!==switchSeq)return null;
       if (rec) { undoStack.push(rec); if (undoStack.length > 50) undoStack.shift(); redoStack.length = 0; }
       // A3：动作回包按版本接收——迟到旧回包不回跳界面（result 语义仍返回给调用方）
       if (acceptState(j)) render();
       return j;
     } catch (e) {
+      if(PJ?.id!==target || ticket!==switchSeq)return null;
+      if(e.practice && origin===activeRoom()?.id){
+        practiceNav.offer(e.practice,{stageId:args.stageId,rail:action==='agent.taskDone'});
+        poll(true);
+        return null;
+      }
       const tip = e.hint || e.explain || '';
       toast('操作失败：' + e.message + (tip ? '｜' + tip : ''), 4600);
       poll(true); // 失败动作已落工作室提醒（notice），刷新一次让右栏马上看到
@@ -472,11 +478,13 @@
   }
   function captureInput() {
     const a = document.activeElement;
+    if (a?.matches('.stage-chk')) return {stage:a.closest('.stage-card').id};
     if (a && a.id === 'doc-input') return { id: 'doc-input', ss: a.selectionStart, se: a.selectionEnd };
     return null;
   }
   function restoreInput(c) {
     if (!c) return;
+    if (c.stage) return document.getElementById(c.stage)?.querySelector('.stage-chk')?.focus({preventScroll:true});
     const a = document.getElementById(c.id);
     if (a) { a.focus(); try { a.setSelectionRange(c.ss, c.se) } catch { /* noop */ } }
   }
@@ -556,7 +564,21 @@
   }
 
   // ---------------------------------------------------------------- 渲染
+  const practiceNav=window.createPracticeNav({
+    context:()=>PJ&&S&&activeRoom()?{id:PJ.id,state:S,room:activeRoom()}:null,
+    act,toast,showRail:()=>toggleRail(true),showAssistant:dock=>{
+      if(dock) document.getElementById('dock-btn')?.click();
+      else if(!document.documentElement.classList.contains('assistant-open'))cpOpen.click();
+    },
+    focusStage:id=>{
+      const button=document.getElementById('stage-'+id)?.querySelector('.stage-chk');
+      if(!button)return toast('原步骤已移除');
+      scrollToStage(id);
+      button.focus({preventScroll:true});
+    }
+  });
   function render() {
+    practiceNav.render();
     refreshReview();
     if (!STUDIO) return;
     if (!PJ || !S) { renderNoProject(); return; }
@@ -906,7 +928,7 @@
         : `<div class="ar-ask-acts"><button class="ar-btn ok" data-ar-confirm="${esc(q.id)}">✓ 确认</button><button class="ar-btn" data-ar-reply="${esc(q.id)}">附一句回复</button></div>`}
     </div>`;
   }
-  function taskCardHtml(t) {
+  function taskCardHtml(t, options = {}) {
     // 与 lib/team.mjs 的工位和任务 ID 同时匹配，忽略其他人的同名消息。
     const prefix = '[复核 ' + t.id + '] ';
     const check = (S.asks || []).findLast(a => a.from === t.to && a.to === t.fromId && a.text.startsWith(prefix));
@@ -916,6 +938,7 @@
       : check?.status === 'rejected' ? '已退回' : claim ? '已认领' : '待认领';
     const ref = t.ref || check?.ref || claim?.ref;
     const evidence = check?.text.slice(prefix.length) || t.reply;
+    if (options.readOnly) return {stage, ref, evidence, reply:check?.reply};
     return `<div class="ar-ask" data-team-stage="${stage}">
       <div class="ar-ask-top"><b>${stage}</b><span class="ar-ask-t">${esc(t.id)}</span></div>
       <div class="ar-ask-tx">${esc(t.fromName || '助手')} → ${esc(t.toName)} · ${esc(t.text)}</div>
@@ -2055,6 +2078,7 @@
     for (const [id, el] of existingItems.entries()) {
       if (!liveIds.has(id)) el.remove();
     }
+    const reviewStatus = new Map((S.reviews||[]).map(r=>[r.id,labels[r.status]]));
     for (const mk of r.marks) {
       const p = markPos(mk); if (!p) continue;
       const mEl = document.createElement('div');
@@ -2065,7 +2089,7 @@
       mEl.style.top = p.y + 'px';
       mEl.title = mk.status === 'open' ? '点击红心查看处理结论 / 标为已处理' : '点击查看批注记录';
       const heart = mk.status === 'open'
-        ? `<span class="heart-pill${hasRep ? ' pulse' : ''}">♥ ${hasRep ? '有新结论' : '待处理'}</span>`
+        ? `<span class="heart-pill${hasRep ? ' pulse' : ''}">♥ ${reviewStatus.get(mk.reviewId) || (hasRep ? '有新结论' : '待处理')}</span>`
         : `<span class="mf old">已处理 ✓</span>`;
       const isHumanMark = mk.author === 'human';
       const mkWho = mk.authorName || (isHumanMark ? '本人' : 'Agent');
@@ -2222,8 +2246,27 @@
       + `<div class="pop-text">${esc(mk.text)}</div><div class="pop-anchor">${anchorTxt}</div>`
       + (reps ? `<div class="pop-replies">${reps}</div>` : '')
       + `<div class="pop-acts">${mk.status === 'open' ? `<button class="btn ok" data-pop="resolve">✓ 标记已处理</button><span class="pop-hint">${hasAgentReply ? 'Agent 已处理，确认后关单' : '待 Agent 读反馈处理'}</span>` : `<button class="btn" data-pop="reopen">重新打开</button><span class="pop-hint">已关单 · 仍可查看</span>`}</div>`;
+    if(mk.reviewId || (mk.status==='open' && document.body.dataset.reviewLinks==='1')){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='btn';
+      button.dataset.pop='review';
+      button.textContent=mk.reviewId?'看评审':'转评审';
+      els.popover.querySelector('.pop-acts').prepend(button);
+    }
   }
   async function handlePop(what) {
+    if(what==='review'){
+      const mark=markById(popId);
+      if(!mark)return;
+      const project=PJ.id;
+      const reviewId=mark.reviewId || 'mark-'+mark.id;
+      if(!mark.reviewId && !await act('review.submit',{id:reviewId,intent:'discuss',sourceMarkId:mark.id}))return;
+      if(PJ?.id!==project)return;
+      closePopover();
+      showReviews(reviewId);
+      return;
+    }
     if (what === 'close') { closePopover(); return; }
     if (what === 'resolve' && popId) { await act('mark.resolve', { markId: popId }); return; }
     if (what === 'reopen' && popId) { await act('mark.reopen', { markId: popId }); return; }
@@ -2293,7 +2336,7 @@
   document.body.append(reviewPanel);
   const draftKey=()=> 'studio-review:'+PJ.id;
   const readDraft=()=>JSON.parse(localStorage.getItem(draftKey())||'null')||{id:crypto.randomUUID(),notes:[],intent:'discuss'};
-  const labels={submitted:'待领取',discussing:'主 Agent 已领取',proposed:'请确认方案',approved:'已授权，待领取',executing:'执行中',delivered:'待验收',accepted:'已验收'};
+  const labels={submitted:'待领取',discussing:'主 Agent 已领取',proposed:'请确认方案',approved:'已授权，待领取',executing:'执行已认领',delivered:'待验收',accepted:'已验收'};
   // 侧栏独立保留输入框，轮询只更新有变化的记录。
   const copilot=document.createElement('aside');
   copilot.id='copilot';
@@ -2320,7 +2363,7 @@
   let updateAssistant;
   if(mcpMode){
     updateAssistant=window.createAssistant({
-      panel:copilot,open:cpOpen,api,act,poll,review:showReviews,draft:readDraft,resize:sendVp,
+      panel:copilot,open:cpOpen,api,act,poll,practiceNav,review:showReviews,draft:readDraft,resize:sendVp,
       clearDraft:()=>{localStorage.removeItem(draftKey());paintDrafts();refreshReview()},
       context:()=>PJ&&S&&activeRoom()?.kind==='canvas'?{
         project:PJ.id,name:PJ.name+' / '+activeRoom().name,room:activeRoom().id,
@@ -2397,7 +2440,9 @@
       try{
         const res=await assistantCmd(raw.trim());
         if(res&&res.handled){
+          if(PJ?.id!==project || activeRoom()?.id!==roomId)return;
           cp('info').textContent=res.message||'已执行';
+          if(res.practice){practiceNav.offer(res.practice,{assistant:true});return}
           if(PJ?.id===project&&input.value===raw){input.value='';input.oninput()}
           await poll(true);
           return;
@@ -2423,9 +2468,9 @@
         if(PJ?.id!==project)return;
         if(input.value===raw){input.value='';input.oninput()}
         round={id:draft.id};
-      }else if(round.status==='proposed'&&!await act('review.approve',{id:round.id}))return;
+      }else if(round.status==='proposed'&&!await act('review.approve',{id:round.id,revisionId:round.revisionId}))return;
       if(PJ?.id!==project)return;
-      const result=await call({id:round.id,write});
+      const result=await call({id:round.id,write,revisionId:round.revisionId});
       if(PJ?.id===project&&acceptState(result))render();
     }catch(e){
       if(e.message.includes('配对'))sessionStorage.removeItem('desktop-key');
@@ -2453,8 +2498,9 @@
     if(reviewButton.hidden)return;
     reviewButton.textContent='草稿 '+n+' · 提交';
   }
-  function showReviews(){
+  function showReviews(targetId){
     const d=readDraft(),key=draftKey();
+    let targetHeading;
     const save=()=>{localStorage.setItem(key,JSON.stringify(d));refreshReview()};
     reviewPanel.replaceChildren();
     function add(tag,text,fn){
@@ -2511,8 +2557,32 @@
       }
     }
     for(const r of [...(S.reviews||[])].reverse()){
-      add('h4',labels[r.status]+' · '+r.notes.length+' 条 · '+new Date(r.createdAt).toLocaleString());
-      for(const n of r.notes)add('p',n.roomName+' / '+(n.target?.title||'画布')+(n.anchor.element?' · '+n.anchor.element.label:'')+' · '+n.text);
+      const heading=add('h4',labels[r.status]+' · '+r.notes.length+' 条 · '+new Date(r.createdAt).toLocaleString());
+      if (r.id===targetId)targetHeading=heading;
+      const refs=new Set([r.id]);
+      for(const n of r.notes){
+        const space=room(n.roomId);
+        const card=n.anchor.itemId && space?.items?.find(i=>i.id===n.anchor.itemId&&!i.deleted);
+        const live=space?.marks?.some(m=>m.id===n.markId) && (!n.anchor.itemId || card);
+        refs.add(n.markId);
+        if(card)refs.add(card.id);
+        const line=add('p',n.roomName+' / '+(n.target?.title||'画布')+(n.anchor.element?' · '+n.anchor.element.label:'')+' · '+n.text);
+        if(!live){line.append(' · 来源失效');continue}
+        const locate=add('button',card?'回原卡':'回批注',()=>{
+          reviewPanel.close();
+          focusMark(n.markId);
+        });
+        locate.dataset.reviewOrigin=n.markId;
+        line.append(locate);
+      }
+      for(const t of S.tasks||[]){
+        const {stage,ref,evidence,reply}=taskCardHtml(t,{readOnly:true});
+        if(!ref||!refs.has(ref))continue;
+        add('p',[(ref===r.id?'评审任务':'关联任务')+' · '+stage+' · '+t.id+' · '+t.text,evidence&&'交付 · '+evidence,reply&&'复核 · '+reply].filter(Boolean).join('\n')).className='review-trail';
+      }
+      for(const previous of r.history||[]){
+        add('p','上次交付 · '+previous.delivery+'\n退回原因 · '+previous.reason).className='review-trail';
+      }
       if(r.failure)add('p',r.failure);
       if(!mcpMode&&['submitted','approved'].includes(r.status)&&(!r.session||r.session==='desktop-'+PJ.id)){
         const write=r.intent==='execute'||r.status==='approved';
@@ -2527,22 +2597,34 @@
             if(PJ.id!==project||!confirm((write?'允许 Codex 修改此目录中的项目文件？':'只读讨论此目录中的项目？')+'\n'+root))return;
             sessionStorage.setItem('desktop-key',key);
             launch.textContent='等待 Codex 回执…';
-            const result=await call({id:r.id,write});
+            const result=await call({id:r.id,write,revisionId:r.revisionId});
             if(PJ.id===project&&acceptState(result)){render();if(reviewPanel.open)showReviews()}
           }catch(e){sessionStorage.removeItem('desktop-key');add('p',e.message)}
           finally{launch.disabled=false;launch.textContent=write?'交给 Codex 执行':'让 Codex 先说明'}
         });
       }
       if(r.proposal)add('p','主 Agent 的理解\n'+r.proposal);
-      if(r.status==='proposed')add('button','同意执行',async()=>{if(await act('review.approve',{id:r.id}))showReviews()});
+      if(r.status==='proposed')add('button','同意执行',async()=>{if(await act('review.approve',{id:r.id,revisionId:r.revisionId}))showReviews()});
       if(r.delivery)add('p',(r.artifact?'原型已更新':r.previews?.length?'已新增原型':'文字回执')+' · '+r.delivery);
-      if(r.status==='delivered')add('button','验收通过',async()=>{if(confirm('确认已检查本轮成果？')&&await act('review.accept',{id:r.id}))showReviews()});
+      if(r.status==='delivered'){
+        const receipt={id:r.id,deliveryId:r.deliveryId};
+        add('button','验收通过',async()=>{if(confirm('确认已检查本轮成果？')&&await act('review.accept',receipt))showReviews(r.id)});
+        if(document.body.dataset.reviewLinks==='1')add('button','退回',async()=>{
+          const reason=prompt('需要改哪里？')?.trim();
+          if(reason && await act('review.return',{...receipt,text:reason}))showReviews(r.id);
+        });
+      }
       if(!r.assignee&&['submitted','approved'].includes(r.status))add('button','复制给主 Agent',async()=>{
-        const msg='项目 '+PJ.id+'，请调用 studio_feedback 读取评审 '+r.id+'。用 studio_invoke review.claim，传 id 和当前唯一 session。discussing 仅用 review.propose 回复理解并停下，executing 才可执行并用 review.deliver 汇报。回复传 id、session、text。';
+        const msg='项目 '+PJ.id+'，请调用 studio_feedback 读取评审 '+r.id+'。用 studio_invoke review.claim，传 id 和当前唯一 session。退回后还需全程传当前 revisionId。discussing 仅用 review.propose 回复理解并停下，executing 才可执行并用 review.deliver 汇报。回复传 id、session、text。';
         try{await navigator.clipboard.writeText(msg)}catch{add('p',msg)}
       });
     }
     if(!reviewPanel.open)reviewPanel.showModal();
+    if(targetHeading){
+      targetHeading.tabIndex=-1;
+      targetHeading.focus({preventScroll:true});
+      targetHeading.scrollIntoView({block:'start'});
+    }
   }
   reviewPanel.addEventListener('close',paintDrafts);
   reviewButton.onclick=showReviews;
@@ -2951,7 +3033,7 @@
     const status={ready:'待复述',submitted:'待判卷',retry:'再试一次',passed:'已理解'}[u.status];
     const past=u.attempts.map((a,i)=>'<details '+(i===u.attempts.length-1?'open':'')+'><summary>第 '+(i+1)+' 次作答</summary><p>'+esc(a.answer)+'</p>'+(a.review?'<blockquote>'+esc(a.review.feedback)+'</blockquote>':'')+'</details>').join('');
     const button=u.status==='submitted'?'<p>可请主 Agent 评阅，或将本题、原理和答卷发给 Gemini API。</p><button class="btn" id="learn-auto">发送给 Gemini 判卷</button>':
-      u.status==='passed'?'<strong>本轮通过 · 流程已解锁</strong>':
+      u.status==='passed'?(u.usedAt&&S.learningRequired?'<strong>本次通过已用</strong>':'<strong>本轮通过 · 流程已解锁</strong>'):
       '<form id="learn-answer"><label>用自己的话回答<textarea required maxlength="4000" name="answer" placeholder="我想实现……因为……如果改变……">'+esc(learningDrafts.get(u.id)||'')+'</textarea></label><button class="btn primary">提交复述</button></form>';
     return '<section class="learn-box '+u.status+'"><strong>复述练习 · '+status+'</strong><details id="learn-ref" '+(u.status==='ready'&&!learningDrafts.has(u.id)?'open':'')+'><summary>对照原话、专业表达与原理</summary>'+
       [u.original,u.reframe,u.principle].map((x,i)=>'<p><b>'+['我的原话','专业表达','为什么'][i]+'</b><br>'+esc(x)+'</p>').join('')+'</details><h3>'+esc(u.question)+'</h3>'+past+button+'</section>';
@@ -3172,10 +3254,12 @@
       if(PJ)await flushView(PJ.id);
       await flushView(pid);
       const j = await api(`/api/projects/${pid}/state`);
-      if(ticket!==switchSeq)return;
+      if(ticket!==switchSeq || j.project?.id!==pid || !j.state)return;
       drag=pan=marq=null;els.stage.classList.remove('grabbing');els.marquee.classList.add('hidden');
       if(reviewPanel.open)reviewPanel.close();
-      acceptState(j, { force: true }); // A3：切换项目=新会话基线（switchSeq 已丢过期响应）
+      // 仅显式切换可更换项目，后台响应即使强制同步也不能越过项目校验。
+      PJ=j.project;
+      acceptState(j, { force: true });
       lastUiSeq = S.ui.seq;
       sel = new Set(); selEdge = null; connectFrom = null; interactiveItemId = null; popId = null; popAt = null; agentPopId = null; lbItem = null; deskDraft = '';
       undoStack.length = 0; redoStack.length = 0;
@@ -3541,7 +3625,9 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
   async function focusMark(markId) {
     const mk = markById(markId); if (!mk) return;
     const roomOf = S.rooms.find((x) => x.kind === 'canvas' && x.marks.some((m) => m.id === markId));
-    if (roomOf && roomOf.id !== activeRoom().id) await act('room.open', { roomId: roomOf.id });
+    const project=PJ.id;
+    if (roomOf && roomOf.id !== activeRoom().id && !await act('room.open', { roomId: roomOf.id })) return;
+    if(PJ?.id!==project || !markById(markId))return;
     if (mk.anchor && mk.anchor.itemId) {
       const j = await act('view.focus', { itemId: mk.anchor.itemId });
       if (!j) return;
@@ -4194,9 +4280,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
     if (!PJ || !S || (!force && (drag || marq || pan))) return;
     if (pollBusy) { pollDirty = true; return; }
     pollBusy = true;
+    const ticket=switchSeq;
     try {
       const [j, lv] = await Promise.all([api(`/api/projects/${PJ.id}/state`), api('/api/live')]);
-      if(!PJ||j.project.id!==PJ.id||pendingViews.has(PJ.id)||viewWrites.has(PJ.id))return;
+      if(ticket!==switchSeq||!PJ||j.project.id!==PJ.id||pendingViews.has(PJ.id)||viewWrites.has(PJ.id))return;
       if (lv && lv.uiHash) {
         if (!bootedUiHash) bootedUiHash = lv.uiHash;
         else if (lv.uiHash !== bootedUiHash && !reloadingUi) {
@@ -4216,7 +4303,9 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         }
       }
       // A3：统一按版本接收；force 用于 SSE 重连/服务重启后的基线重建
-      if (acceptState(j, { force: pollRebase })) render();
+      const changed=j.state.meta.rev!==S.meta.rev || j.state.ui.seq!==S.ui.seq ||
+        j.project.updatedAt!==PJ.updatedAt || j.state.notices?.at(-1)?.id!==S.notices?.at(-1)?.id;
+      if ((changed || pollRebase) && acceptState(j, { force: pollRebase })) render();
       pollRebase = false;
     } catch { /* 服务重启空窗 */ }
     finally {
@@ -4241,7 +4330,10 @@ node agent.mjs do &lt;项目&gt; item.add --kind=note --title=说明 --text=... 
         }
       } catch { /* ignore */ }
     });
+    let firstOpen=true;
     es.addEventListener('open', () => {
+      if (sseSource!==es || PJ?.id!==pid) return;
+      if (firstOpen) { firstOpen=false; poll(false); return; }
       // A3：SSE 重连（服务重启/网络恢复）后显式重建基线——服务端可能回退到旧存档 rev
       pollRebase = true;
       if (!document.hidden) poll(false);

@@ -59,6 +59,8 @@ function same(a,b,what) {
 const scenarios = [
   ['保存批注草稿', '草稿', '仅此浏览器，尚未提交评审'],
   ['批注提交评审', 'review.submit', '已生成批注，勿再另建。同轮同内容去重，改内容 409，Agent 提交 403'],
+  ['退回交付', 'review.return', '本人给出退回原因，重新讨论。旧批准与旧回执不可复用'],
+  ['流程受阻', 'flow.check', '学习受阻返回练习位置，回到流程后由本人重新操作'],
   ['直接加项目批注', 'mark.create', '不建评审轮次。空文字 400，失效卡片 404'],
   ['批注关单', 'mark.resolve', '人和 Agent 均可，需已有 markId'],
   ['批注重开', 'mark.reopen', '人和 Agent 均可，需已有 markId'],

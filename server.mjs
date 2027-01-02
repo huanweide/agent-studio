@@ -151,7 +151,11 @@ function makeLocation(pid, roomId, itemId, it) {
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
-const fail = (status, message) => { throw new HttpError(status, message); };
+const fail = (status, message, extra) => {
+  const error = new HttpError(status, message);
+  if (extra) error.extra = extra;
+  throw error;
+};
 
 const TOOLS = ['select', 'hand', 'pin', 'note', 'arrow'];
 const HUMAN_ONLY = new Set(CAPABILITIES.filter((c) => c.actor === 'human').map((c) => c.action));
@@ -204,7 +208,14 @@ function ensureState(st) {
 
 function loadProject(pid) {
   if (!PROJECT_ID_RE.test(String(pid || ''))) fail(404, '项目不存在');
-  if (cache.has(pid)) return cache.get(pid);
+  const cached = cache.get(pid);
+  if (cached) {
+    if (cached.needsRecovery) {
+      recoverPending(pFiles(pid));
+      delete cached.needsRecovery;
+    }
+    return cached;
+  }
   const f = pFiles(pid);
   recoverPending(f); // A2-04：上次提交若中断，先按 pending 恢复到完整旧版或完整新版
   const project = readJson(f.projectFile, null);
@@ -562,14 +573,21 @@ function focusPreview(st,it) {
   st.ui.seq += 1;
 }
 
+// 四个素材入口只创建新文件。独占创建失败时绝不删除已有文件。
+function writeNewAsset(ctx,file,text) {
+  const fd=fs.openSync(file,'wx');
+  try {
+    if(ctx._tx?.active)ctx._tx.writtenFiles.push(file);
+    fs.writeFileSync(fd,text,'utf8');
+  } finally { fs.closeSync(fd); }
+}
 function replacePreview(ctx,it,html) {
   const htmlStr = String(html);
   if (Buffer.byteLength(htmlStr, 'utf8') > 2 * 1024 * 1024) fail(413, 'HTML 源码超过 2MB 上限');
   const fn = 'pv_'+it.id+'_'+crypto.randomUUID()+'.html';
   const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
   fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-  fs.writeFileSync(fullFn, htmlStr, 'utf8');
-  if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
+  writeNewAsset(ctx,fullFn,htmlStr);
   if(it.assetFile && it.asset) (it.versions??=[]).push({asset:it.asset,assetFile:it.assetFile,archivedAt:nowIso()});
   delete it.url;
   it.previewMode = 'html'; it.assetFile = fn; it.asset = `/p/${ctx.id}/raw/${fn}`;
@@ -952,8 +970,7 @@ function invokeCore(pid, action, rawArgs = {}, actor = { kind: 'human', name: st
           const fn = `pv_${id}.html`;
           const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
           fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-          fs.writeFileSync(fullFn, htmlStr, 'utf8');
-          if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
+          writeNewAsset(ctx,fullFn,htmlStr);
           it.previewMode = 'html';
           it.assetFile = fn;
           it.asset = `/p/${ctx.id}/raw/${fn}`;
@@ -979,8 +996,7 @@ function invokeCore(pid, action, rawArgs = {}, actor = { kind: 'human', name: st
           const fn = `svg_${id}.svg`;
           const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
           fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-          fs.writeFileSync(fullFn, svgStr, 'utf8');
-          if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
+          writeNewAsset(ctx,fullFn,svgStr);
           it.assetFile = fn;
           it.asset = `/p/${ctx.id}/assets/${fn}`;
           it.assetRev = 1;
@@ -1044,11 +1060,11 @@ function invokeCore(pid, action, rawArgs = {}, actor = { kind: 'human', name: st
       }
       if (args.svg !== undefined && it.kind === 'svg') {
         const svgStr = String(args.svg);
-        const fn = it.assetFile || `svg_${it.id}.svg`;
+        // 原图保留供旧版引用，只有新文件可进入本次事务的回滚清单。
+        const fn = `svg_${it.id}_${crypto.randomUUID()}.svg`;
         const fullFn = path.join(pFiles(ctx.id).assetsDir, fn);
         fs.mkdirSync(pFiles(ctx.id).assetsDir, { recursive: true });
-        fs.writeFileSync(fullFn, svgStr, 'utf8');
-        if (ctx._tx?.active) ctx._tx.writtenFiles.push(fullFn);
+        writeNewAsset(ctx,fullFn,svgStr);
         it.assetFile = fn; it.asset = `/p/${ctx.id}/assets/${fn}`;
         it.assetRev = (it.assetRev || 0) + 1;
       }
@@ -1185,13 +1201,16 @@ function invokeCore(pid, action, rawArgs = {}, actor = { kind: 'human', name: st
     case 'review.claim':
     case 'review.propose':
     case 'review.approve':
+    case 'review.return':
     case 'review.accept':
     case 'review.deliver': {
+      const repeated=action==='review.submit' && st.reviews?.some(r=>r.id===String(args.id).trim());
       const round=review(st,action,args,actor,fail,markStackY,(item,html)=>replacePreview(ctx,item,html));
       if(action==='review.deliver' && round.artifact && st.ui.cameraMode!=='manual' && st.ui.activeRoom===round.artifact.roomId){
         focusPreview(st,findCanvasItem(st,round.artifact.itemId).item);
       }
-      result={id:round.id,status:round.status,artifact:round.artifact};
+      result={id:round.id,status:round.status,artifact:round.artifact,deliveryId:round.deliveryId,revisionId:round.revisionId};
+      if(repeated)return {ok:true,result:{...result,skippedWrite:true},project:ctx.project,state:st};
       say(action+' · '+round.notes.length+' 条');
       break;
     }
@@ -2203,6 +2222,7 @@ function invokeCore(pid, action, rawArgs = {}, actor = { kind: 'human', name: st
 
 // v1.5.0：动作失败时把说明/提醒落盘（按磁盘状态写，避免把改了一半的内存写进去），并给调用方带回 explain/hint
 function recordActionError(pid, action, rawArgs, actor, e) {
+  if (cache.get(pid)?.needsRecovery) return null;
   try {
     const code = e instanceof HttpError ? e.status : 500;
     const msg = e.message || String(e);
@@ -2233,7 +2253,7 @@ function invokeChecked(pid, action, rawArgs, actor) {
   try { return invoke(pid, action, rawArgs, actor); }
   catch (e) {
     const info = recordActionError(pid, action, rawArgs, actor, e);
-    if (info) e.extra = { explain: info.explain, hint: info.hint, noticeId: info.notice.id };
+    if (info) e.extra = { ...e.extra, explain: info.explain, hint: info.hint, noticeId: info.notice.id };
     throw e;
   }
 }
@@ -2705,7 +2725,7 @@ function buildFeedback(ctx) {
     }
   }
   const lines = [];
-  for(const r of st.reviews||[]) lines.push("评审 "+r.id+" "+r.status+" · "+(r.intent==="discuss"&&!["approved","executing","delivered","accepted"].includes(r.status)?"仅讨论，禁止执行":"按领取状态处理"));
+  for(const r of st.reviews||[]) lines.push("评审 "+r.id+(r.revisionId?" revisionId="+r.revisionId:"")+" "+r.status+" · "+(r.intent==="discuss"&&!["approved","executing","delivered","accepted"].includes(r.status)?"仅讨论，禁止执行":"按领取状态处理"));
   if (kept.length) lines.push(`已保留 ${kept.length} 项：${kept.map((x) => `「${x.title || x.caption || x.id}」${x.summary ? '(' + x.summary + ')' : ''}`).join('；')}`);
   if (rejected.length) lines.push(`已否决 ${rejected.length} 项：${rejected.map((x) => `「${x.title || x.caption || x.id}」`).join('；')}`);
   if (openMarks.length) {
@@ -3084,7 +3104,7 @@ function renderStandaloneReportHtml(ctx, report) {
 function sendIndexHtml(res) {
   fs.readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8', (err, html) => {
     if (err) return sendJson(res, 404, { error: 'index.html 不存在' });
-    let bust = html.replace('<body ', sidebarMode ? '<body data-mcp="1" ' : '<body ');
+    let bust = html.replace('<body ', sidebarMode ? '<body data-review-links="1" data-mcp="1" ' : '<body data-review-links="1" ');
     for (const f of UI_STATIC_FILES) {
       bust = bust
         .replace(`href="/${f}"`, `href="/${f}?v=${UI_HASH}"`)
@@ -3159,7 +3179,7 @@ const server = http.createServer(async (req, res) => {
       if(!PROJECT_ID_RE.test(String(b.project)))return sendJson(res,400,{error:'项目无效'});
       if(!b.id)return sendJson(res,200,{root:desktopRoot});
       const ctx=loadProject(b.project);
-      try{await desktop.dispatch(ctx,b.id,b.write===true)}
+      try{await desktop.dispatch(ctx,b.id,b.write===true,b.revisionId)}
       catch(e){return sendJson(res,409,{error:e.message})}
       return sendJson(res,200,{project:ctx.project,state:ctx.state});
     }
