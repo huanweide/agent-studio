@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { test, after } from 'node:test';
-import { recoverPending } from '../lib/tx.mjs';
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'studio-continuity-'));
 process.env.STUDIO_DATA=root;
 process.env.STUDIO_TEST_ONLY='1';
 delete process.env.STUDIO_CODEX_ROOT;
+// 事务模块也会加载存储，必须在划定独立目录后再导入。
+const {recoverPending}=await import('../lib/tx.mjs');
 const {bridge}=await import('../lib/codex.mjs');
 const {createProject,loadProject,invoke,server,saveCtx}=await import('../server.mjs');
 await new Promise(done=>server.listen(0,'127.0.0.1',done));
